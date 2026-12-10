@@ -2,7 +2,7 @@ import { Empty } from '@/components/ui';
 import { fmtDate, fmtDateTime, fmtMoney, toCents } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
 
-export default async function BalancePage() {
+export default async function FinancePage() {
   const { user, sql, contracts } = await clientContext();
   const balances = await sql`
     select b.* from balances b join contracts c on c.id = b.contract_id
@@ -18,10 +18,8 @@ export default async function BalancePage() {
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <div><h1>Баланс</h1><p className="muted" style={{ margin: 0 }}>Взаиморасчёты по данным 1С: по каждому договору в его валюте.</p></div>
-      </div>
       <div className="card flush">
+        <h2>Сальдо по договорам <span className="small muted" style={{ fontWeight: 400 }}>· каждый договор в своей валюте</span></h2>
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Договор</th><th className="num">Задолженность</th><th className="num">Просрочено</th><th className="num">Аванс</th><th className="num hide-sm">Кредитный лимит</th><th className="hide-sm">На дату</th></tr></thead>
           <tbody>

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { docLabel, Empty, OrderBadge, PaymentBadge } from '@/components/ui';
+import { ACCOUNTING_DOC_KINDS } from '@/lib/labels';
 import { fmtDate, fmtDateTime, fmtMoney, toCents } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
 
@@ -15,6 +16,7 @@ export default async function ClientHome() {
     select d.id, d.kind, d.number, d.doc_date, d.amount, d.currency, d.file_id, o.number as order_number
     from documents d left join orders o on o.id = d.order_id
     where d.tenant_id = ${user.tenant_id} and d.counterparty_id = ${user.counterparty_id} and d.deleted = false
+      and d.kind in ${sql(ACCOUNTING_DOC_KINDS)}
     order by d.doc_date desc nulls last, d.created_at desc limit 6`;
   const [active] = await sql`
     select count(*)::int as n from orders
@@ -83,7 +85,7 @@ export default async function ClientHome() {
           )}
         </section>
         <section className="card flush">
-          <h2 className="row">Новые документы <span className="spacer" /><Link href="/documents" className="small">все</Link></h2>
+          <h2 className="row">Новые документы <span className="spacer" /><Link href="/finance/documents" className="small">все</Link></h2>
           {docs.length === 0 ? <Empty>Документы появятся после выставления счёта в 1С.</Empty> : (
             <div className="table-wrap"><table className="data"><tbody>
               {docs.map((d) => (

@@ -20,8 +20,8 @@ export default async function ClientLayout({ children }: { children: React.React
             { href: '/catalog', label: 'Каталог' },
             { href: '/cart', label: 'Корзина', count: cart.n },
             { href: '/orders', label: 'Заказы' },
-            { href: '/documents', label: 'Документы' },
-            { href: '/balance', label: 'Баланс' },
+            { href: '/agreements', label: 'Соглашения' },
+            { href: '/finance', label: 'Финансы' },
           ]} />
           {contracts.length > 1 && contract && (
             <form action={chooseContract} className="row" style={{ gap: 6 }}>

@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createUser, managerRemoveFile, managerUploadFile } from '@/app/actions/manager';
+import { AgreementsTable } from '@/components/Agreements';
 import { FilesTable, UploadForm } from '@/components/CounterpartyFiles';
 import { UsersTable } from '@/components/UsersTable';
 import { Empty, Flash, OrderBadge } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
+import { listAgreements } from '@/lib/portal/agreements';
 import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
 
 export default async function ClientCard({ params, searchParams }: {
@@ -37,6 +39,7 @@ export default async function ClientCard({ params, searchParams }: {
     left join profiles u on u.user_id = cpp.updated_by
     where cpp.counterparty_id = ${id}`;
   const files = await listCounterpartyFiles(sql, user.tenant_id, id);
+  const agreements = await listAgreements(sql, user.tenant_id, id);
   const back = `/manager/clients/${id}`;
 
   return (
@@ -135,6 +138,11 @@ export default async function ClientCard({ params, searchParams }: {
           )}
         </section>
       </div>
+
+      <section className="card flush">
+        <h2>Соглашения о скидках</h2>
+        <AgreementsTable rows={agreements} base="/manager/agreements" />
+      </section>
     </div>
   );
 }

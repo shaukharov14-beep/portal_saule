@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import { docLabel, Empty } from '@/components/ui';
-import { DOC_KIND } from '@/lib/labels';
+import { ACCOUNTING_DOC_KINDS, DOC_KIND } from '@/lib/labels';
 import { fmtDate, fmtMoney } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
 
-export default async function DocumentsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function FinanceDocumentsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const { user, sql } = await clientContext();
-  const kind = sp.kind && DOC_KIND[sp.kind] ? sp.kind : '';
+  const kind = sp.kind && ACCOUNTING_DOC_KINDS.includes(sp.kind) ? sp.kind : '';
   const docs = await sql`
     select d.id, d.kind, d.number, d.doc_date, d.amount, d.currency, d.status, d.file_id,
            o.number as order_number, c.number as contract_number
@@ -15,22 +15,22 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
     left join orders o on o.id = d.order_id
     left join contracts c on c.id = d.contract_id
     where d.tenant_id = ${user.tenant_id} and d.counterparty_id = ${user.counterparty_id} and d.deleted = false
+      and d.kind in ${sql(ACCOUNTING_DOC_KINDS)}
       ${kind ? sql`and d.kind = ${kind}` : sql``}
     order by d.doc_date desc nulls last, d.created_at desc limit 300`;
   const kinds = await sql`
     select distinct kind from documents
-    where tenant_id = ${user.tenant_id} and counterparty_id = ${user.counterparty_id} and deleted = false`;
+    where tenant_id = ${user.tenant_id} and counterparty_id = ${user.counterparty_id} and deleted = false
+      and kind in ${sql(ACCOUNTING_DOC_KINDS)}`;
 
   return (
     <div className="stack">
-      <div className="page-head">
-        <div><h1>Документы</h1><p className="muted" style={{ margin: 0 }}>Счета, накладные, ТТН, ЭСФ из 1С. PDF — печатные формы 1С.</p></div>
-      </div>
+      <p className="muted small" style={{ margin: 0 }}>Счета, накладные, ТТН, ЭСФ, СНТ из 1С. PDF — печатные формы 1С.</p>
       {kinds.length > 1 && (
         <nav className="tabs" style={{ marginBottom: 0 }}>
-          <Link href="/documents" aria-current={!kind ? 'page' : undefined}>Все</Link>
+          <Link href="/finance/documents" aria-current={!kind ? 'page' : undefined}>Все</Link>
           {kinds.map((k) => (
-            <Link key={k.kind} href={`/documents?kind=${k.kind}`} aria-current={k.kind === kind ? 'page' : undefined}>{docLabel(k.kind)}</Link>
+            <Link key={k.kind} href={`/finance/documents?kind=${k.kind}`} aria-current={k.kind === kind ? 'page' : undefined}>{docLabel(k.kind)}</Link>
           ))}
         </nav>
       )}

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { docLabel, OrderBadge, PaymentBadge } from '@/components/ui';
 import { ORDER_STATUS } from '@/lib/labels';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '@/lib/money';
@@ -71,7 +72,7 @@ export function OrderView({ data, forManager = false, actions }: { data: LoadedO
               {lines.map((l) => (
                 <tr key={l.id}>
                   <td className="muted">{l.line_no}</td>
-                  <td>{l.name}<div className="small muted">{l.sku ? `арт. ${l.sku}` : ''}{l.agreement_number && ` · соглашение ${l.agreement_number}`}</div></td>
+                  <td>{l.name}<div className="small muted">{l.sku ? `арт. ${l.sku}` : ''}{l.agreement_number && <> · соглашение <Link href={`${forManager ? '/manager' : ''}/agreements/${encodeURIComponent(l.agreement_number)}`}>{l.agreement_number}</Link></>}</div></td>
                   <td className="num">{fmtQty(String(l.qty))} {l.unit}</td>
                   <td className="num hide-sm">{fmtMoney(String(l.base_price))}</td>
                   <td className="num hide-sm">{Number(l.discount_pct) > 0 ? `${fmtQty(String(l.discount_pct))}%` : '—'}</td>

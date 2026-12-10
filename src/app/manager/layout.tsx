@@ -21,6 +21,7 @@ export default async function ManagerLayout({ children }: { children: React.Reac
             { href: '/manager/orders', label: 'Заказы', count: c.waiting },
             { href: '/manager/exchange', label: 'Обмен с 1С', count: c.errors },
             { href: '/manager/clients', label: 'Контрагенты' },
+            { href: '/manager/agreements', label: 'Соглашения' },
             { href: '/manager/team', label: 'Сотрудники' },
           ]} />
           <div className="userbox">

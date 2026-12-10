@@ -85,7 +85,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
                       <td className="hide-sm muted">{i.pack_qty ? `${fmtQty(i.pack_qty)} ${i.unit}/кор.` : '—'}</td>
                       <td className="num">
                         {i.discount_pct !== '0' && (
-                          <div className="small muted"><s>{fmtMoney(i.base_price)}</s> <span className="badge accent">−{fmtQty(i.discount_pct)}%</span></div>
+                          <div className="small muted"><s>{fmtMoney(i.base_price)}</s> <Link href={`/agreements/${encodeURIComponent(i.agreement_number ?? '')}`} className="badge accent" title={`Соглашение ${i.agreement_number}`}>−{fmtQty(i.discount_pct)}%</Link></div>
                         )}
                         <strong>{fmtMoney(i.price, contract.currency)}</strong>
                         <span className="muted small"> / {i.unit}</span>

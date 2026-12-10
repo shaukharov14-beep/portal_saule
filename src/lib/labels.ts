@@ -48,3 +48,25 @@ export const FILE_CATEGORY: Record<string, string> = {
   supplement: 'Доп. соглашение',
   other: 'Прочее',
 };
+
+export const AGREEMENT_STATUS: Record<string, string> = {
+  draft: 'Черновик',
+  sent: 'Отправлено',
+  counter: 'Встречное предложение',
+  accepted_one: 'Принято одной стороной',
+  agreed: 'Согласовано',
+  rejected: 'Отклонено',
+  cancelled: 'Отменено',
+};
+
+export const AGREEMENT_ACTION: Record<string, string> = {
+  propose: 'Предложение',
+  counter: 'Встречное предложение',
+  accept: 'Принято',
+  reject: 'Отклонено',
+  cancel: 'Отменено',
+  comment: 'Комментарий',
+};
+
+/** Бухгалтерские документы из 1С — раздел «Финансы». Спецификации, инвойсы и упаковочные листы собирает портал. */
+export const ACCOUNTING_DOC_KINDS = ['invoice', 'shipment', 'ttn', 'esf', 'snt'];

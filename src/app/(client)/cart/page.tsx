@@ -49,7 +49,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
                         {l.name}
                         {l.unavailable
                           ? <div className="small" style={{ color: 'var(--bad)' }}>Нет в каталоге по вашему договору — удалите позицию</div>
-                          : <div className="small muted">{l.sku ? `арт. ${l.sku}` : ''}{l.agreement_number && ` · скидка ${fmtQty(l.discount_pct)}% по соглашению ${l.agreement_number}`}</div>}
+                          : <div className="small muted">{l.sku ? `арт. ${l.sku}` : ''}{l.agreement_number && <> · скидка {fmtQty(l.discount_pct)}% по соглашению <Link href={`/agreements/${encodeURIComponent(l.agreement_number)}`}>{l.agreement_number}</Link></>}</div>}
                       </td>
                       <td className="num">{l.unavailable ? '—' : fmtMoney(l.price)}</td>
                       <td className="num">

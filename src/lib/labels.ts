@@ -1,0 +1,44 @@
+export const ORDER_STATUS: Record<string, string> = {
+  draft: 'Черновик',
+  submitted: 'Отправлен',
+  needs_approval: 'На согласовании',
+  confirmed: 'Подтверждён',
+  invoiced: 'Счёт выставлен',
+  shipped: 'Отгружен',
+  closed: 'Закрыт',
+  rejected: 'Отклонён',
+  cancelled: 'Отменён',
+};
+
+export const ORDER_TONE: Record<string, string> = {
+  draft: 'muted', submitted: 'info', needs_approval: 'warn', confirmed: 'info',
+  invoiced: 'accent', shipped: 'ok', closed: 'muted', rejected: 'bad', cancelled: 'muted',
+};
+
+export const PAYMENT_STATUS: Record<string, string> = {
+  unpaid: 'Не оплачен',
+  partial: 'Оплачен частично',
+  paid: 'Оплачен',
+};
+
+export const PAYMENT_TONE: Record<string, string> = { unpaid: 'muted', partial: 'warn', paid: 'ok' };
+
+export const DOC_KIND: Record<string, string> = {
+  invoice: 'Счёт на оплату',
+  shipment: 'Накладная (З-2)',
+  ttn: 'ТТН',
+  spec: 'Спецификация',
+  spec_final: 'Итоговая спецификация',
+  commercial_invoice: 'Инвойс',
+  packing_list: 'Упаковочный лист',
+  esf: 'ЭСФ',
+  snt: 'СНТ',
+};
+
+export const CLIENT_ROLE: Record<string, string> = {
+  owner: 'Руководитель',
+  buyer: 'Закупщик',
+  accountant: 'Бухгалтер',
+};
+
+export const ROLE: Record<string, string> = { admin: 'Администратор', manager: 'Менеджер', client: 'Контрагент' };

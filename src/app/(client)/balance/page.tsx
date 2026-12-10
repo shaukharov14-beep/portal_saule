@@ -1,0 +1,67 @@
+import { Empty } from '@/components/ui';
+import { fmtDate, fmtDateTime, fmtMoney, toCents } from '@/lib/money';
+import { clientContext } from '@/lib/portal/context';
+
+export default async function BalancePage() {
+  const { user, sql, contracts } = await clientContext();
+  const balances = await sql`
+    select b.* from balances b join contracts c on c.id = b.contract_id
+    where b.tenant_id = ${user.tenant_id} and c.counterparty_id = ${user.counterparty_id}`;
+  const byContract = new Map(balances.map((b) => [b.contract_id as string, b]));
+  const payments = await sql`
+    select p.pay_date, p.amount, p.currency, p.purpose, c.number as contract_number, o.number as order_number
+    from payments p
+    join contracts c on c.id = p.contract_id
+    left join orders o on o.tenant_id = p.tenant_id and o.invoice_guid_1c = p.invoice_guid_1c
+    where p.tenant_id = ${user.tenant_id} and p.counterparty_id = ${user.counterparty_id} and p.deleted = false
+    order by p.pay_date desc limit 100`;
+
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <div><h1>Баланс</h1><p className="muted" style={{ margin: 0 }}>Взаиморасчёты по данным 1С: по каждому договору в его валюте.</p></div>
+      </div>
+      <div className="card flush">
+        <div className="table-wrap"><table className="data">
+          <thead><tr><th>Договор</th><th className="num">Задолженность</th><th className="num">Просрочено</th><th className="num">Аванс</th><th className="num hide-sm">Кредитный лимит</th><th className="hide-sm">На дату</th></tr></thead>
+          <tbody>
+            {contracts.map((c) => {
+              const b = byContract.get(c.id);
+              const overdue = b && toCents(String(b.overdue)) > 0n;
+              return (
+                <tr key={c.id}>
+                  <td>{c.number}<div className="small muted">{c.currency}{c.payment_delay_days > 0 && ` · отсрочка ${c.payment_delay_days} дн.`}</div></td>
+                  <td className="num">{b ? fmtMoney(String(b.debt), c.currency) : '—'}</td>
+                  <td className="num" style={overdue ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{b ? fmtMoney(String(b.overdue), c.currency) : '—'}</td>
+                  <td className="num">{b ? fmtMoney(String(b.advance), c.currency) : '—'}</td>
+                  <td className="num hide-sm">{c.credit_limit ? fmtMoney(c.credit_limit, c.currency) : 'не задан'}</td>
+                  <td className="hide-sm small muted">{b ? fmtDateTime(b.as_of) : 'нет данных'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+      </div>
+
+      <section className="card flush">
+        <h2>Оплаты</h2>
+        {payments.length === 0 ? <Empty>Оплат пока нет.</Empty> : (
+          <div className="table-wrap"><table className="data">
+            <thead><tr><th>Дата</th><th>Договор</th><th className="hide-sm">Заказ</th><th className="hide-sm">Назначение</th><th className="num">Сумма</th></tr></thead>
+            <tbody>
+              {payments.map((p, i) => (
+                <tr key={i}>
+                  <td className="nowrap">{fmtDate(p.pay_date)}</td>
+                  <td>{p.contract_number}</td>
+                  <td className="hide-sm">{p.order_number ?? '—'}</td>
+                  <td className="hide-sm small muted">{p.purpose ?? ''}</td>
+                  <td className="num">{fmtMoney(String(p.amount), p.currency)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </section>
+    </div>
+  );
+}

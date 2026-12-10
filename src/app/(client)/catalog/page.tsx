@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { setCartQty } from '@/app/actions/client';
+import { setCartQtys } from '@/app/actions/client';
+import { CatalogCartForm, QtyCell } from '@/components/CatalogCartForm';
 import { Empty, Flash } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtQty, todayKz } from '@/lib/money';
 import { catalogFor } from '@/lib/portal/catalog';
@@ -42,6 +43,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         {inCart.size > 0 && <Link href="/cart" className="btn primary">Корзина · {inCart.size}</Link>}
       </div>
       <Flash ok={sp.ok} error={sp.err} />
+      {all.length > 0 && <p className="muted small" style={{ margin: 0 }}>Укажите количество по нужным позициям и нажмите «В корзину» — все отмеченные позиции попадут в корзину разом. Пустое поле или 0 — убрать позицию из корзины.</p>}
 
       <form className="row" method="get">
         <input name="q" defaultValue={sp.q} placeholder="Название или артикул" style={{ minWidth: 260 }} />
@@ -57,56 +59,54 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
         {all.length === 0 ? (
           <Empty>Для вашего договора пока не загружены цены. Они придут из 1С — обратитесь к менеджеру.</Empty>
         ) : items.length === 0 ? <Empty>Ничего не найдено.</Empty> : (
-          <div className="table-wrap">
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>Товар</th>
-                  <th className="hide-sm">Вложение</th>
-                  <th className="num">Цена</th>
-                  <th className="num">Количество</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.flatMap((i) => {
-                  const g = i.group_name ?? 'Без группы';
-                  const rows = [];
-                  if (!group && g !== lastGroup) {
-                    lastGroup = g;
-                    rows.push(<tr key={`g-${g}`} className="group"><td colSpan={4}>{g}</td></tr>);
-                  }
-                  const has = inCart.get(i.product_id);
-                  rows.push(
-                    <tr key={i.product_id}>
-                      <td>
-                        {i.name}
-                        <div className="small muted">{i.sku ? `арт. ${i.sku}` : ''}</div>
-                      </td>
-                      <td className="hide-sm muted">{i.pack_qty ? `${fmtQty(i.pack_qty)} ${i.unit}/кор.` : '—'}</td>
-                      <td className="num">
-                        {i.discount_pct !== '0' && (
-                          <div className="small muted"><s>{fmtMoney(i.base_price)}</s> <Link href={`/agreements/${encodeURIComponent(i.agreement_number ?? '')}`} className="badge accent" title={`Соглашение ${i.agreement_number}`}>−{fmtQty(i.discount_pct)}%</Link></div>
-                        )}
-                        <strong>{fmtMoney(i.price, contract.currency)}</strong>
-                        <span className="muted small"> / {i.unit}</span>
-                      </td>
-                      <td className="num">
-                        <form action={setCartQty} className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                          <input type="hidden" name="contract_id" value={contract.id} />
-                          <input type="hidden" name="product_id" value={i.product_id} />
-                          <input type="hidden" name="back" value={back} />
-                          <input className="qty" name="qty" inputMode="decimal" defaultValue={has ? fmtQty(has).replace(/\s/g, '') : ''}
-                            aria-label={`Количество: ${i.name}`} />
-                          <button className={`btn small ${has ? '' : 'primary'}`}>{has ? 'Изменить' : 'В корзину'}</button>
-                        </form>
-                      </td>
-                    </tr>,
-                  );
-                  return rows;
-                })}
-              </tbody>
-            </table>
-          </div>
+          <CatalogCartForm action={setCartQtys}>
+            <input type="hidden" name="contract_id" value={contract.id} />
+            <input type="hidden" name="back" value={back} />
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Товар</th>
+                    <th className="hide-sm">Вложение</th>
+                    <th className="num">Цена</th>
+                    <th className="num">Количество</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.flatMap((i) => {
+                    const g = i.group_name ?? 'Без группы';
+                    const rows = [];
+                    if (!group && g !== lastGroup) {
+                      lastGroup = g;
+                      rows.push(<tr key={`g-${g}`} className="group"><td colSpan={4}>{g}</td></tr>);
+                    }
+                    const has = inCart.get(i.product_id);
+                    rows.push(
+                      <tr key={i.product_id}>
+                        <td>
+                          {i.name}
+                          <div className="small muted">{i.sku ? `арт. ${i.sku}` : ''}</div>
+                        </td>
+                        <td className="hide-sm muted">{i.pack_qty ? `${fmtQty(i.pack_qty)} ${i.unit}/кор.` : '—'}</td>
+                        <td className="num">
+                          {i.discount_pct !== '0' && (
+                            <div className="small muted"><s>{fmtMoney(i.base_price)}</s> <Link href={`/agreements/${encodeURIComponent(i.agreement_number ?? '')}`} className="badge accent" title={`Соглашение ${i.agreement_number}`}>−{fmtQty(i.discount_pct)}%</Link></div>
+                          )}
+                          <strong>{fmtMoney(i.price, contract.currency)}</strong>
+                          <span className="muted small"> / {i.unit}</span>
+                        </td>
+                        <td className="num">
+                          <QtyCell productId={i.product_id} name={i.name} inCart={!!has}
+                            initial={has ? fmtQty(has).replace(/\s/g, '') : ''} />
+                        </td>
+                      </tr>,
+                    );
+                    return rows;
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </CatalogCartForm>
         )}
       </div>
     </div>

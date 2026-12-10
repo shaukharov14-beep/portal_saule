@@ -189,3 +189,23 @@ dialog.confirm::backdrop { background: rgba(30, 24, 16, .45); }
 .confirm-actions { justify-content: flex-end; gap: 10px; }
 .btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn.danger-solid:hover { background: #962c22; }
+
+/* Каталог: количество по нескольким позициям и одна кнопка «В корзину» */
+.qty-cell { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.qty-slot { display: inline-flex; min-width: 118px; justify-content: flex-start; }
+.cart-float {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20;
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 18px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+  box-shadow: 0 8px 28px rgba(31, 29, 26, .18); font-weight: 550; white-space: nowrap;
+  animation: cart-float-in .15s ease-out;
+}
+.cart-float .btn { border-radius: 999px; }
+@keyframes cart-float-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+.cart-float.only-sm { display: none; }
+@media (max-width: 720px) {
+  .cart-float, .cart-float.only-sm { display: flex; left: 10px; right: 10px; bottom: 10px; transform: none; border-radius: 14px; gap: 8px; padding: 8px 8px 8px 14px; }
+  .cart-float > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+  form:has(> .cart-float) { padding-bottom: 72px; }
+  @keyframes cart-float-in { from { opacity: 0; transform: translateY(8px); } }
+}

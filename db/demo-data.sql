@@ -1,4 +1,4 @@
--- Демо-данные для тестового стенда. Выполнить в Supabase → SQL Editor целиком (после 0001 и 0002).
+-- Демо-данные для тестового стенда. Выполнить в Supabase → SQL Editor целиком (после миграций 0001–0005).
 -- Все объекты помечены guid_1c = 'demo-…' или email @demo.test. Удалить: db/demo-remove.sql.
 -- В рабочей базе не выполнять.
 --
@@ -276,6 +276,63 @@ begin
          exchange_attempts = 1 where id = o;
   perform pg_temp.demo_hist(o, 'confirmed', '1c', pg_temp.at(d - 2, '14:12'),
     'Ошибка 1С [contract_closed]: Договор EXP-ДЕМО-03/2026 в 1С помечен как закрытый, счёт не создан');
+
+  -- CRM «Продажи»: ещё три тенговых дистрибьютора (без заказов), этапы, следующие шаги, показатели территорий за 6 месяцев
+  for r in select * from (values
+    ('demo-cp-krg', 'demo-ct-krg', 'ТОО «Демо Дистрибуция Караганда»', '000000000004', 'Д-ДЕМО-04/2026'),
+    ('demo-cp-akt', 'demo-ct-akt', 'ТОО «Демо Логистик Актобе»', '000000000005', 'Д-ДЕМО-05/2026'),
+    ('demo-cp-trz', 'demo-ct-trz', 'ТОО «Демо Маркет Тараз»', '000000000006', 'Д-ДЕМО-06/2026')
+  ) as x(cpg, ctg, name, bin, num) loop
+    with c as (
+      insert into counterparties (tenant_id, guid_1c, name, bin, country) values (t, r.cpg, r.name, r.bin, 'Казахстан') returning id
+    )
+    insert into contracts (tenant_id, guid_1c, counterparty_id, number, contract_date, currency, price_type_id, payment_delay_days, credit_limit)
+    select t, r.ctg, c.id, r.num, date '2026-03-01', 'KZT', pt_kzt, 14, 8000000 from c;
+  end loop;
+
+  insert into crm_accounts (counterparty_id, tenant_id, stage, territory, owner_user_id, next_action, next_action_date)
+  select cp.id, t, x.stage, x.terr, (select user_id from profiles where email = 'manager@demo.test'), x.act, d + x.dd
+  from (values
+    ('demo-cp-alm', 'growth', 'Алматы и Алматинская обл.', 'Согласовать ввод вафельных тортов в сеть «Демо-Маркет»', 3),
+    ('demo-cp-shy', 'risk', 'Шымкент, Туркестанская обл.', 'Встреча по графику погашения долга', -2),
+    ('demo-cp-tas', 'active', 'Ташкент', 'Проверить закрытие договора в 1С и переотправить заказ', 0),
+    ('demo-cp-krg', 'active', 'Караганда, Темиртау', 'Обсудить план на квартал и новинки', 7),
+    ('demo-cp-akt', 'onboarding', 'Актобе', null, null),
+    ('demo-cp-trz', 'growth', 'Тараз, Жамбылская обл.', 'Выезд в точки с торговым представителем', 1)
+  ) as x(cpg, stage, terr, act, dd)
+  join counterparties cp on cp.guid_1c = x.cpg;
+
+  -- АКБ растёт/падает по месяцам; sell-out = АКБ × средняя продажа в точку
+  insert into territory_stats (counterparty_id, month, tenant_id, okb, akb, sellout_amount, currency, comment)
+  select cp.id, (date_trunc('month', d) - make_interval(months => g))::date, t,
+         x.okb, greatest(0, x.akb + x.step * (6 - g))::int,
+         round(greatest(0, x.akb + x.step * (6 - g)) * (x.avg + x.avg_step * (6 - g)), 2),
+         'KZT', case when g = 1 then 'Отчёт дистрибьютора (демо)' end
+  from (values
+    ('demo-cp-alm', 1450, 820, 24, 41000, 600),
+    ('demo-cp-shy', 900, 610, -28, 36500, -900),
+    ('demo-cp-krg', 700, 395, 9, 38800, 350),
+    ('demo-cp-akt', 520, 120, 31, 29500, 1200),
+    ('demo-cp-trz', 610, 300, 18, 45200, 250)
+  ) as x(cpg, okb, akb, step, avg, avg_step)
+  join counterparties cp on cp.guid_1c = x.cpg
+  cross join generate_series(1, 6) g;
+
+  insert into territory_stats (counterparty_id, month, tenant_id, okb, akb, sellout_amount, currency)
+  select cp_tas, (date_trunc('month', d) - make_interval(months => g))::date, t, 380, 210 + 6 * (6 - g), (210 + 6 * (6 - g)) * 95, 'USD'
+  from generate_series(1, 6) g;
+
+  insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by, created_at)
+  select t, cp.id, x.kind, x.body, (select user_id from profiles where email = 'manager@demo.test'), now() - make_interval(days => x.ago)
+  from (values
+    ('demo-cp-alm', 'call', 'Договорились о расширении ассортимента тортов в 40 точках сети.', 4),
+    ('demo-cp-alm', 'visit', 'Выезд с ТП по Алмалинскому району: выкладка в порядке, нет ореховых вафель 450 г.', 12),
+    ('demo-cp-shy', 'call', 'Долг у лимита. Обещали оплату до конца недели, просят отсрочку на новый заказ.', 3),
+    ('demo-cp-shy', 'note', 'АКБ падает второй месяц: ушёл крупный ТП в конкурирующую дистрибуцию.', 20),
+    ('demo-cp-trz', 'meeting', 'Встреча в офисе: план +40 точек к весне, нужна POS-поддержка.', 6),
+    ('demo-cp-akt', 'message', 'Отправили договор и инструкцию по входу на портал.', 2)
+  ) as x(cpg, kind, body, ago)
+  join counterparties cp on cp.guid_1c = x.cpg;
 
   -- Сальдо взаиморасчётов (как будто пришло из 1С)
   insert into balances (tenant_id, contract_id, as_of, currency, debt, advance, overdue) values

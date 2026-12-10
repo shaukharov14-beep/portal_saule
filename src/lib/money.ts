@@ -80,3 +80,16 @@ export function fmtDateTime(d: Date | string | null | undefined): string {
 export function todayKz(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Almaty' }).format(new Date());
 }
+
+/** Сумма без копеек (округление до целых) — для показателей и сводок, не для документов. */
+export function fmtMoneyRound(v: string | number | bigint | null | undefined, currency?: string): string {
+  if (v === null || v === undefined) return '—';
+  const c = typeof v === 'bigint' ? v : toCents(String(v));
+  const neg = c < 0n;
+  const a = neg ? -c : c;
+  const whole = a / 100n + (a % 100n >= 50n ? 1n : 0n);
+  const out = `${neg && whole > 0n ? '−' : ''}${whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}`;
+  return currency ? `${out} ${SYMBOL[currency] ?? currency}` : out;
+}
+
+export const fmtInt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : n.toLocaleString('ru-RU'));

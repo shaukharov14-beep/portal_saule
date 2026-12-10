@@ -17,6 +17,16 @@ begin
     execute 'update sales_history set uploaded_by = null where uploaded_by = any($1)' using coalesce(usr, '{}');
     execute 'update product_costs set uploaded_by = null where uploaded_by = any($1)' using coalesce(usr, '{}');
   end if;
+  -- CRM (если миграция 0005 применена).
+  if to_regclass('public.crm_accounts') is not null then
+    execute 'delete from crm_activities where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from territory_stats where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from crm_accounts where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'update crm_accounts set owner_user_id = null where owner_user_id = any($1)' using coalesce(usr, '{}');
+    execute 'update crm_accounts set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
+    execute 'update crm_activities set created_by = null where created_by = any($1)' using coalesce(usr, '{}');
+    execute 'update territory_stats set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
+  end if;
 
   delete from documents where counterparty_id = any(coalesce(cps, '{}'))
      or order_id in (select id from orders where counterparty_id = any(coalesce(cps, '{}')));

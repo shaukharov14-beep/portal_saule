@@ -7,13 +7,26 @@ begin
   select array_agg(id) into cps from counterparties where guid_1c like 'demo-%';
   select array_agg(user_id) into usr from profiles where email like '%@demo.test' or counterparty_id = any(coalesce(cps, '{}'));
 
-  delete from crm_activities where counterparty_id = any(coalesce(cps, '{}'));
-  delete from territory_stats where counterparty_id = any(coalesce(cps, '{}'));
-  delete from crm_accounts where counterparty_id = any(coalesce(cps, '{}'));
-  update crm_accounts set owner_user_id = null where owner_user_id = any(coalesce(usr, '{}'));
-  update crm_accounts set updated_by = null where updated_by = any(coalesce(usr, '{}'));
-  update crm_activities set created_by = null where created_by = any(coalesce(usr, '{}'));
-  update territory_stats set updated_by = null where updated_by = any(coalesce(usr, '{}'));
+  -- Аналитика (если миграция 0004 применена).
+  if to_regclass('public.sales_history') is not null then
+    execute 'delete from sales_history where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from marketing_expenses where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from product_costs where product_id in (select id from products where guid_1c like ''demo-%'')';
+    execute 'update analytics_settings set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
+    execute 'update marketing_expenses set created_by = null where created_by = any($1)' using coalesce(usr, '{}');
+    execute 'update sales_history set uploaded_by = null where uploaded_by = any($1)' using coalesce(usr, '{}');
+    execute 'update product_costs set uploaded_by = null where uploaded_by = any($1)' using coalesce(usr, '{}');
+  end if;
+  -- CRM (если миграция 0005 применена).
+  if to_regclass('public.crm_accounts') is not null then
+    execute 'delete from crm_activities where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from territory_stats where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'delete from crm_accounts where counterparty_id = any($1)' using coalesce(cps, '{}');
+    execute 'update crm_accounts set owner_user_id = null where owner_user_id = any($1)' using coalesce(usr, '{}');
+    execute 'update crm_accounts set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
+    execute 'update crm_activities set created_by = null where created_by = any($1)' using coalesce(usr, '{}');
+    execute 'update territory_stats set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
+  end if;
 
   delete from documents where counterparty_id = any(coalesce(cps, '{}'))
      or order_id in (select id from orders where counterparty_id = any(coalesce(cps, '{}')));

@@ -19,10 +19,10 @@ export default async function ManagerLayout({ children }: { children: React.Reac
           <NavLinks items={[
             { href: '/manager', label: 'Дашборд' },
             { href: '/manager/sales', label: 'Продажи', count: c.waiting, match: ['/manager/sales', '/manager/orders'] },
-            { href: '/manager/agreements', label: 'Маркетинг', match: ['/manager/agreements'] },
+            { href: '/manager/agreements', label: 'Маркетинг', match: ['/manager/agreements', '/manager/marketing'] },
             { href: '/manager/finance', label: 'Финансы' },
             { href: '/manager/reports', label: 'Отчёты' },
-            { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team'] },
+            { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team', '/manager/costs', '/manager/history'] },
           ]} />
           <div className="userbox">
             <a href="/manager/profile" className="userbox-name" title="Личный кабинет">

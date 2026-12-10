@@ -39,7 +39,7 @@ BASE_URL=http://localhost:3000 DATABASE_URL=postgres://postgres:postgres@127.0.0
 ```bash
 npm run db:local                                                     # окно 1
 export DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54329/postgres
-node scripts/seed-demo.mjs && node scripts/create-user.mjs admin admin@demo.test "Админ Демо"
+node scripts/seed-demo.mjs && node scripts/seed-demo.mjs --analytics && node scripts/create-user.mjs admin admin@demo.test "Админ Демо"
 DATABASE_POOL_MAX=1 AUTH_SHOW_CODE=1 npm run dev                     # окно 2, http://localhost:3000
 ```
 

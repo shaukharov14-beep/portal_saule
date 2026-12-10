@@ -299,3 +299,26 @@ li.top3 .lb-rank { background: #e6b48a; color: #5b3313; }
   .hbar-val { font-size: 10px; }
   .hbar-label { font-size: 10px; }
 }
+
+/* ── Аналитика (дашборд менеджера) ── */
+.tiles.tiles-6 { grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); }
+.lead { margin: 0; font-size: 16px; line-height: 1.55; max-width: 70rem; }
+.tone-ok { color: var(--ok); }
+.tone-warn { color: var(--warn); }
+.tone-bad { color: var(--bad); }
+table.data.dense th, table.data.dense td { padding: 8px 10px; font-variant-numeric: tabular-nums; }
+table.data.dense td.num { white-space: nowrap; }
+.chart { margin: 0; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart svg text { fill: var(--ink-3); font-size: 11px; }
+.chart .grid { stroke: var(--line); }
+.chart .bar { fill: var(--accent); }
+.chart .plan { fill: none; stroke: var(--ink); stroke-width: 2; }
+.chart .plan-dot { fill: var(--ink); }
+.chart .base { fill: none; stroke: var(--ink-3); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--ink-2); margin-bottom: 6px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend .sw { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.chart-legend .sw.fact { background: var(--accent); }
+.chart-legend .sw.plan { height: 2px; background: var(--ink); }
+.chart-legend .sw.base { height: 0; border-top: 2px dashed var(--ink-3); }

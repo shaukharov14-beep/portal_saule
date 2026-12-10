@@ -12,7 +12,8 @@
 | --- | --- |
 | `db/migrations/0001_init.sql` | Схема базы (любой Postgres 15+) |
 | `db/migrations/0002_portal.sql` | Вход по коду, сессии, корзина |
-| `src/app/(client)/` | Кабинет контрагента: главная, каталог, корзина, заказы, документы, баланс |
+| `db/migrations/0003_profile.sql` | Профиль: анкета компании, должность пользователя, файлы контрагента |
+| `src/app/(client)/` | Кабинет контрагента: главная, каталог, корзина, заказы, документы, баланс, профиль (анкета, контакты, файлы) |
 | `src/app/manager/` | Рабочее место менеджера: сводка, заказы, обмен с 1С, контрагенты, сотрудники |
 | `src/lib/portal/` | Каталог с ценами и скидками, корзина, заказы, кредитный контроль |
 | `src/app/api/1c/v1/` | API обмена с 1С |
@@ -49,7 +50,7 @@ DATABASE_POOL_MAX=1 AUTH_SHOW_CODE=1 npm run dev                     # окно 
 
 **VPS (основной вариант).** Ubuntu 24.04: Node.js 22, Postgres 16, nginx, SSL Let's Encrypt, ежедневный бэкап базы и `FILES_DIR`. Сборка в GitHub Actions, выкладка на сервер по SSH.
 
-**Тестовый стенд (Vercel + Supabase).** В Supabase выполнить в SQL Editor `db/migrations/0001_init.sql`, `db/migrations/0002_portal.sql`, затем `db/supabase-setup.sql` (включает RLS и выдаёт токен для 1С); в Vercel задать `DATABASE_URL` (пулер, порт 6543). `FILES_DIR` не задавать — PDF хранятся в базе. Только тестовые данные и пользователи.
+**Тестовый стенд (Vercel + Supabase).** В Supabase выполнить в SQL Editor `db/migrations/0001_init.sql`, `db/migrations/0002_portal.sql`, `db/migrations/0003_profile.sql`, затем `db/supabase-setup.sql` (включает RLS и выдаёт токен для 1С); в Vercel задать `DATABASE_URL` (пулер, порт 6543). `FILES_DIR` не задавать — PDF хранятся в базе. Только тестовые данные и пользователи.
 
 **Переезд с тестового стенда на VPS:** `pg_dump` из Supabase → `psql` на VPS, сменить `DATABASE_URL`, в 1С сменить базовый адрес. PDF переезжают вместе с базой.
 

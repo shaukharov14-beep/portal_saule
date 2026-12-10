@@ -15,6 +15,10 @@ begin
   delete from balances where contract_id in (select id from contracts where counterparty_id = any(coalesce(cps, '{}')));
   delete from cart_items where user_id = any(coalesce(usr, '{}'))
      or contract_id in (select id from contracts where counterparty_id = any(coalesce(cps, '{}')));
+  delete from counterparty_files where counterparty_id = any(coalesce(cps, '{}'))
+     or uploaded_by = any(coalesce(usr, '{}')) or deleted_by = any(coalesce(usr, '{}'));
+  delete from counterparty_profiles where counterparty_id = any(coalesce(cps, '{}'));
+  update counterparty_profiles set updated_by = null where updated_by = any(coalesce(usr, '{}'));
   delete from sessions where user_id = any(coalesce(usr, '{}'));
   delete from login_codes where user_id = any(coalesce(usr, '{}'));
   delete from profiles where user_id = any(coalesce(usr, '{}'));

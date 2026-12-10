@@ -4,8 +4,9 @@ import { currentUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 const UUID = /^[0-9a-f-]{36}$/i;
+const INLINE = new Set(['application/pdf', 'image/jpeg', 'image/png']);
 
-/** Выдача PDF: менеджеру — любой файл арендатора, контрагенту — только файлы своих документов. */
+/** Выдача файла: менеджеру — любой файл арендатора, контрагенту — только файлы своих документов и раздела «Файлы». */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await currentUser();
@@ -17,8 +18,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     select f.name, f.mime, f.storage_path, f.data from files f
     where f.id = ${id} and f.tenant_id = ${user.tenant_id}
       ${user.role === 'client'
-        ? sql`and exists (select 1 from documents d where d.file_id = f.id and d.deleted = false
-                          and d.counterparty_id = ${user.counterparty_id})`
+        ? sql`and (exists (select 1 from documents d where d.file_id = f.id and d.deleted = false
+                               and d.counterparty_id = ${user.counterparty_id})
+                   or exists (select 1 from counterparty_files cf where cf.file_id = f.id and cf.deleted_at is null
+                               and cf.counterparty_id = ${user.counterparty_id}))`
         : sql``}`;
   if (!f) return new Response('Не найдено', { status: 404 });
 
@@ -34,7 +37,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   return new Response(new Uint8Array(bytes), {
     headers: {
       'content-type': f.mime,
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      // PDF и картинки открываются в браузере, Word/Excel — скачиваются.
+      'content-disposition': `${INLINE.has(f.mime) ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'cache-control': 'private, max-age=300',
       'x-content-type-options': 'nosniff',
     },

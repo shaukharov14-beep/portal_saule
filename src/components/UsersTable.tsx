@@ -2,7 +2,7 @@ import { setUserActive } from '@/app/actions/manager';
 import { CLIENT_ROLE, ROLE } from '@/lib/labels';
 import { fmtDateTime } from '@/lib/money';
 
-type Row = { user_id: string; full_name: string; email: string | null; phone: string | null; role: string; client_role: string | null; active: boolean; last_seen: Date | null };
+type Row = { user_id: string; full_name: string; position?: string | null; email: string | null; phone: string | null; role: string; client_role: string | null; active: boolean; last_seen: Date | null };
 
 export function UsersTable({ users, back, canEdit, selfId }: { users: Row[]; back: string; canEdit: boolean; selfId: string }) {
   if (users.length === 0) return <div className="empty">Пользователей пока нет.</div>;
@@ -12,7 +12,7 @@ export function UsersTable({ users, back, canEdit, selfId }: { users: Row[]; bac
       <tbody>
         {users.map((u) => (
           <tr key={u.user_id} style={u.active ? undefined : { opacity: .55 }}>
-            <td>{u.full_name}<div className="small muted">{u.email}{u.phone && ` · ${u.phone}`}</div></td>
+            <td>{u.full_name}{u.position && <span className="muted small"> · {u.position}</span>}<div className="small muted">{u.email}{u.phone && ` · ${u.phone}`}</div></td>
             <td>{u.client_role ? CLIENT_ROLE[u.client_role] : ROLE[u.role]}{!u.active && <> <span className="badge">отключён</span></>}</td>
             <td className="hide-sm small muted">{u.last_seen ? fmtDateTime(u.last_seen) : 'не входил'}</td>
             <td className="num">

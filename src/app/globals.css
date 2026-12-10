@@ -59,6 +59,9 @@ p { margin: 0 0 12px; }
 }
 .userbox { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--ink-2); }
 .userbox strong { color: var(--ink); font-weight: 600; display: block; }
+.userbox a.userbox-name { color: inherit; text-align: right; }
+.userbox a.userbox-name:hover { text-decoration: none; }
+.userbox a.userbox-name:hover strong { color: var(--accent-ink); }
 
 .page { max-width: 1200px; margin: 0 auto; padding: 28px 20px 64px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -166,7 +169,7 @@ input::placeholder { color: #b9b3a8; }
   .nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px 2px; }
   .nav a { padding: 6px 10px; white-space: nowrap; }
   .userbox { margin-left: auto; }
-  .userbox > div { display: none; }
+  .userbox > div, .userbox > a.userbox-name { display: none; }
   .page { padding: 20px 14px 48px; }
   table.data th, table.data td { padding: 8px 10px; }
   .hide-sm { display: none; }

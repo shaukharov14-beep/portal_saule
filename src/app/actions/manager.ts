@@ -5,6 +5,7 @@ import { normalizeEmail, requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
 import { confirmOrder, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
+import { addCounterpartyFile, removeCounterpartyFile } from '@/lib/portal/profile';
 
 async function orderAction(form: FormData, run: (number: string, comment: string) => Promise<void>, ok: string) {
   const number = String(form.get('number') ?? '');
@@ -81,4 +82,35 @@ export async function setUserActive(form: FormData) {
   await sql`update profiles set active = ${active} where user_id = ${userId}`;
   if (!active) await sql`update sessions set revoked_at = now() where user_id = ${userId} and revoked_at is null`;
   redirect(backWith(safe, 'ok', active ? 'Доступ включён' : 'Доступ отключён, сессии пользователя завершены'));
+}
+
+async function managerCounterparty(form: FormData) {
+  const u = await requireManager();
+  const id = String(form.get('counterparty_id') ?? '');
+  const back = `/manager/clients/${id}`;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) redirect('/manager/clients');
+  const [cp] = await db()`select id from counterparties where id = ${id} and tenant_id = ${u.tenant_id}`;
+  if (!cp) redirect('/manager/clients');
+  return { u, id, back };
+}
+
+async function runOn(back: string, ok: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(back, 'ok', ok));
+}
+
+export async function managerUploadFile(form: FormData) {
+  const { u, id, back } = await managerCounterparty(form);
+  await runOn(back, 'Файл загружен, контрагент видит его в профиле', () => addCounterpartyFile(db(), u, id, form));
+}
+
+export async function managerRemoveFile(form: FormData) {
+  const { u, id, back } = await managerCounterparty(form);
+  await runOn(back, 'Файл удалён', () => removeCounterpartyFile(db(), u, id, String(form.get('id') ?? ''), false));
 }

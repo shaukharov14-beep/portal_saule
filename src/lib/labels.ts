@@ -42,3 +42,9 @@ export const CLIENT_ROLE: Record<string, string> = {
 };
 
 export const ROLE: Record<string, string> = { admin: 'Администратор', manager: 'Менеджер', client: 'Контрагент' };
+
+export const FILE_CATEGORY: Record<string, string> = {
+  contract: 'Договор',
+  supplement: 'Доп. соглашение',
+  other: 'Прочее',
+};

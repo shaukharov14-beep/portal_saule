@@ -9,7 +9,7 @@ const PORT = Number(process.env.LOCAL_DB_PORT ?? 54329);
 const TOKEN = process.env.LOCAL_1C_TOKEN ?? 'local-test-token';
 
 const db = await PGlite.create();
-for (const m of ['0001_init.sql', '0002_portal.sql']) {
+for (const m of ['0001_init.sql', '0002_portal.sql', '0003_profile.sql']) {
   await db.exec(readFileSync(new URL(`../db/migrations/${m}`, import.meta.url), 'utf8'));
 }
 const { rows } = await db.query(`insert into tenants (name) values ('КФ «Сауле»') returning id`);

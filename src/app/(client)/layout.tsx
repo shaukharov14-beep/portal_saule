@@ -1,6 +1,6 @@
 import { logout } from '@/app/actions/auth';
 import { chooseContract } from '@/app/actions/client';
-import { NavLinks } from '@/components/NavLinks';
+import { ContractGate, NavLinks } from '@/components/NavLinks';
 import { Brand } from '@/components/ui';
 import { clientContext } from '@/lib/portal/context';
 
@@ -34,21 +34,17 @@ export default async function ClientLayout({ children }: { children: React.React
             </form>
           )}
           <div className="userbox">
-            <div>
+            <a href="/profile" className="userbox-name" title="Профиль">
               <strong>{user.counterparty_name}</strong>
               {user.full_name}
-            </div>
+            </a>
+            <a href="/profile" className="btn small">Профиль</a>
             <form action={logout}><button className="btn small">Выйти</button></form>
           </div>
         </div>
       </header>
       <main className="page">
-        {contract ? children : (
-          <div className="card">
-            <h1>Нет действующих договоров</h1>
-            <p className="muted">Каталог и заказы откроются, когда в 1С будет действующий договор с вашей компанией. Обратитесь к вашему менеджеру.</p>
-          </div>
-        )}
+        <ContractGate hasContract={!!contract}>{children}</ContractGate>
       </main>
     </>
   );

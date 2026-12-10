@@ -1,11 +1,13 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { createUser } from '@/app/actions/manager';
+import { createUser, managerRemoveFile, managerUploadFile } from '@/app/actions/manager';
+import { FilesTable, UploadForm } from '@/components/CounterpartyFiles';
 import { UsersTable } from '@/components/UsersTable';
 import { Empty, Flash, OrderBadge } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
+import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
 
 export default async function ClientCard({ params, searchParams }: {
   params: Promise<{ id: string }>;
@@ -24,12 +26,17 @@ export default async function ClientCard({ params, searchParams }: {
     left join balances b on b.contract_id = c.id
     where c.counterparty_id = ${id} order by c.active desc, c.contract_date desc nulls last`;
   const users = await sql`
-    select p.user_id, p.full_name, p.email, p.phone, p.role, p.client_role, p.active,
+    select p.user_id, p.full_name, p.position, p.email, p.phone, p.role, p.client_role, p.active,
            (select max(last_seen_at) from sessions s where s.user_id = p.user_id) as last_seen
     from profiles p where p.counterparty_id = ${id} order by p.active desc, p.full_name`;
   const orders = await sql`
     select number, order_date, status, total, currency from orders
     where counterparty_id = ${id} order by created_at desc limit 10`;
+  const [anketa] = await sql`
+    select cpp.*, u.full_name as updated_by_name from counterparty_profiles cpp
+    left join profiles u on u.user_id = cpp.updated_by
+    where cpp.counterparty_id = ${id}`;
+  const files = await listCounterpartyFiles(sql, user.tenant_id, id);
   const back = `/manager/clients/${id}`;
 
   return (
@@ -63,6 +70,33 @@ export default async function ClientCard({ params, searchParams }: {
           </table></div>
         )}
       </section>
+
+      <div className="grid-2">
+        <section className="card">
+          <h2>Анкета компании</h2>
+          {!anketa ? <p className="muted">Контрагент ещё не заполнил анкету в профиле.</p> : (
+            <div className="stack" style={{ gap: 14 }}>
+              {COMPANY_SECTIONS.map((s) => (
+                <div key={s.title}>
+                  <div className="small muted" style={{ fontWeight: 600, marginBottom: 4 }}>{s.title}</div>
+                  <table className="data"><tbody>
+                    {s.fields.map((f) => (
+                      <tr key={f.key}><td className="muted small" style={{ width: '40%' }}>{f.label}</td><td>{anketa[f.key] || <span className="muted">—</span>}</td></tr>
+                    ))}
+                  </tbody></table>
+                </div>
+              ))}
+              <div className="small muted">Изменено {fmtDateTime(anketa.updated_at)}{anketa.updated_by_name && ` · ${anketa.updated_by_name}`}</div>
+            </div>
+          )}
+        </section>
+        <section className="card flush">
+          <h2>Файлы</h2>
+          <p className="muted small" style={{ padding: '0 20px', margin: '6px 0 12px' }}>Договоры и доп. соглашения. Контрагент видит их в профиле.</p>
+          <FilesTable files={files as never} back={back} hidden={{ counterparty_id: id }} removeAction={managerRemoveFile} canDelete={() => true} />
+          <UploadForm action={managerUploadFile} back={back} hidden={{ counterparty_id: id }} />
+        </section>
+      </div>
 
       <div className="grid-2">
         <section className="card flush">

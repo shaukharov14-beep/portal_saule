@@ -171,3 +171,17 @@ input::placeholder { color: #b9b3a8; }
   table.data th, table.data td { padding: 8px 10px; }
   .hide-sm { display: none; }
 }
+
+/* Окно подтверждения (ConfirmButton) */
+dialog.confirm {
+  padding: 0; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink); width: min(440px, calc(100vw - 32px));
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
+}
+dialog.confirm::backdrop { background: rgba(30, 24, 16, .45); }
+.confirm-body { padding: 20px 22px; }
+.confirm-body h2 { margin: 0 0 8px; font-size: 18px; }
+.confirm-body p { margin: 0 0 18px; color: var(--ink-2); }
+.confirm-actions { justify-content: flex-end; gap: 10px; }
+.btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger-solid:hover { background: #962c22; }

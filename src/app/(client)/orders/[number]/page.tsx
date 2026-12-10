@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { cancelOrder } from '@/app/actions/client';
+import { ConfirmButton } from '@/components/ConfirmButton';
 import { OrderView } from '@/components/OrderView';
 import { Flash } from '@/components/ui';
 import { clientContext } from '@/lib/portal/context';
@@ -20,7 +21,12 @@ export default async function ClientOrderPage({ params, searchParams }: {
       <OrderView data={data} actions={canCancel && (
         <form action={cancelOrder}>
           <input type="hidden" name="number" value={data.order.number} />
-          <button className="btn danger">Отменить заказ</button>
+          <ConfirmButton className="btn danger" tone="danger"
+            title={`Отменить заказ ${data.order.number}?`}
+            message="Заказ будет отменён. Чтобы восстановить его, придётся оформить заказ заново."
+            confirmLabel="Да, отменить заказ" cancelLabel="Не отменять">
+            Отменить заказ
+          </ConfirmButton>
         </form>
       )} />
     </div>

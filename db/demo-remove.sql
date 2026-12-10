@@ -7,6 +7,14 @@ begin
   select array_agg(id) into cps from counterparties where guid_1c like 'demo-%';
   select array_agg(user_id) into usr from profiles where email like '%@demo.test' or counterparty_id = any(coalesce(cps, '{}'));
 
+  delete from crm_activities where counterparty_id = any(coalesce(cps, '{}'));
+  delete from territory_stats where counterparty_id = any(coalesce(cps, '{}'));
+  delete from crm_accounts where counterparty_id = any(coalesce(cps, '{}'));
+  update crm_accounts set owner_user_id = null where owner_user_id = any(coalesce(usr, '{}'));
+  update crm_accounts set updated_by = null where updated_by = any(coalesce(usr, '{}'));
+  update crm_activities set created_by = null where created_by = any(coalesce(usr, '{}'));
+  update territory_stats set updated_by = null where updated_by = any(coalesce(usr, '{}'));
+
   delete from documents where counterparty_id = any(coalesce(cps, '{}'))
      or order_id in (select id from orders where counterparty_id = any(coalesce(cps, '{}')));
   delete from orders where counterparty_id = any(coalesce(cps, '{}'));

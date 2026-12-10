@@ -18,7 +18,7 @@ export default async function ManagerLayout({ children }: { children: React.Reac
           <a href="/manager"><Brand subtitle="Рабочее место менеджера" /></a>
           <NavLinks items={[
             { href: '/manager', label: 'Дашборд' },
-            { href: '/manager/orders', label: 'Продажи', count: c.waiting, match: ['/manager/orders'] },
+            { href: '/manager/sales', label: 'Продажи', count: c.waiting, match: ['/manager/sales', '/manager/orders'] },
             { href: '/manager/agreements', label: 'Маркетинг', match: ['/manager/agreements'] },
             { href: '/manager/finance', label: 'Финансы' },
             { href: '/manager/reports', label: 'Отчёты' },

@@ -27,16 +27,39 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-/** Проверяет Bearer-токен 1С и возвращает tenant_id. */
-export async function authenticate(req: Request, sql: Sql): Promise<string | Response> {
+/** Понятная причина, если портал не может подключиться к базе. Пароли и строка подключения в ответ не попадают. */
+function dbFailure(e: unknown): Response {
+  console.error('db connection failed', e);
+  const err = e as { code?: string; message?: string };
+  const msg = err?.message ?? '';
+  let reason = 'Портал не может подключиться к базе данных';
+  if (msg.includes('DATABASE_URL is not set')) reason = 'На сервере не задана переменная DATABASE_URL';
+  else if (err?.code === '28P01' || /password authentication failed/i.test(msg)) reason = 'Неверный пароль базы в DATABASE_URL';
+  else if (err?.code === 'ENOTFOUND') reason = 'Адрес базы в DATABASE_URL не найден';
+  else if (/Tenant or user not found/i.test(msg)) reason = 'Неверное имя пользователя в DATABASE_URL (для пулера: postgres.<id проекта>)';
+  else if (err?.code === 'ECONNREFUSED' || err?.code === 'ETIMEDOUT' || err?.code === 'CONNECT_TIMEOUT') reason = 'База не отвечает: проверьте адрес и порт в DATABASE_URL';
+  else if (err?.code === '42P01') reason = 'В базе нет таблиц портала: выполните db/migrations/0001_init.sql';
+  else if (err?.code === 'ERR_INVALID_URL' || /Invalid URL/i.test(msg)) reason = 'DATABASE_URL записана с ошибкой (спецсимволы в пароле нужно кодировать)';
+  return fail(503, 'db_unavailable', reason);
+}
+
+/** Проверяет Bearer-токен 1С. Возвращает подключение к базе и tenant_id либо готовый ответ с ошибкой. */
+export async function authenticate(req: Request): Promise<{ sql: Sql; tenantId: string } | Response> {
   const header = req.headers.get('authorization') ?? '';
   const match = /^Bearer\s+(\S+)$/i.exec(header);
   if (!match) return fail(401, 'unauthorized', 'Нужен заголовок Authorization: Bearer <токен>');
-  const rows = await sql`
-    select tenant_id from integration_tokens
-    where token_hash = ${hashToken(match[1])} and revoked_at is null`;
+  let sql: Sql;
+  let rows;
+  try {
+    sql = db();
+    rows = await sql`
+      select tenant_id from integration_tokens
+      where token_hash = ${hashToken(match[1])} and revoked_at is null`;
+  } catch (e) {
+    return dbFailure(e);
+  }
   if (rows.length === 0) return fail(401, 'unauthorized', 'Токен не найден или отозван');
-  return rows[0].tenant_id as string;
+  return { sql, tenantId: rows[0].tenant_id as string };
 }
 
 export async function logExchange(
@@ -79,10 +102,9 @@ export function batchPost<T>(
   handle: (tx: Tx, tenantId: string, item: T) => Promise<void>,
 ) {
   return async function POST(req: Request): Promise<Response> {
-    const sql = db();
-    const auth = await authenticate(req, sql);
+    const auth = await authenticate(req);
     if (auth instanceof Response) return auth;
-    const tenantId = auth;
+    const { sql, tenantId } = auth;
 
     let raw: unknown;
     try {

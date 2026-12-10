@@ -21,7 +21,8 @@
 | `scripts/test-exchange.mjs` | Сквозной тест обмена (имитирует запросы 1С) |
 | `scripts/issue-token.mjs` | Выпуск токена для 1С |
 | `scripts/create-user.mjs` | Первый администратор портала |
-| `scripts/seed-demo.mjs` | Демо-данные для стенда (`--remove` — удалить) |
+| `db/demo-data.sql`, `db/demo-remove.sql` | Демо-данные для стенда: вставить в Supabase → SQL Editor |
+| `scripts/seed-demo.mjs` | То же из командной строки (`--remove` — удалить) |
 
 ## Локальный запуск и тест обмена
 
@@ -41,8 +42,8 @@ node scripts/seed-demo.mjs && node scripts/create-user.mjs admin admin@demo.test
 DATABASE_POOL_MAX=1 AUTH_SHOW_CODE=1 npm run dev                     # окно 2, http://localhost:3000
 ```
 
-Входы: `buyer.almaty@demo.test` (контрагент, KZT), `owner.tashkent@demo.test` (экспорт, USD, с просрочкой),
-`manager@demo.test`, `admin@demo.test`. С `AUTH_SHOW_CODE=1` код входа показывается на экране.
+Входы: `buyer.almaty@demo.test` (KZT, заказы во всех статусах, скидки), `buyer.shymkent@demo.test` (долг у лимита),
+`owner.tashkent@demo.test` (USD, просрочка, ошибка обмена), `manager@demo.test`, `admin@demo.test`. С `AUTH_SHOW_CODE=1` код входа показывается на экране.
 
 ## Развёртывание
 

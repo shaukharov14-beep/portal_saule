@@ -1,0 +1,26 @@
+// Локальная база для разработки и тестов обмена: PGlite (Postgres в памяти) на порту 54329.
+// Применяет миграцию 0001, создаёт арендатора и тестовый токен 1С.
+import { PGlite } from '@electric-sql/pglite';
+import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const PORT = Number(process.env.LOCAL_DB_PORT ?? 54329);
+const TOKEN = process.env.LOCAL_1C_TOKEN ?? 'local-test-token';
+
+const db = await PGlite.create();
+await db.exec(readFileSync(new URL('../db/migrations/0001_init.sql', import.meta.url), 'utf8'));
+const { rows } = await db.query(`insert into tenants (name) values ('КФ «Сауле»') returning id`);
+await db.query(`insert into integration_tokens (tenant_id, name, token_hash) values ($1, 'local', $2)`, [
+  rows[0].id,
+  createHash('sha256').update(TOKEN).digest('hex'),
+]);
+
+const server = new PGLiteSocketServer({ db, port: PORT, host: '127.0.0.1', maxConnections: 10 });
+await server.start();
+console.log(`DATABASE_URL=postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`);
+console.log(`1C token: ${TOKEN}`);
+
+const stop = async () => { await server.stop(); await db.close(); process.exit(0); };
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

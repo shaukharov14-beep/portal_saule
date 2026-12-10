@@ -17,15 +17,22 @@ export default async function ManagerLayout({ children }: { children: React.Reac
         <div className="topbar-inner">
           <a href="/manager"><Brand subtitle="Рабочее место менеджера" /></a>
           <NavLinks items={[
-            { href: '/manager', label: 'Сводка' },
-            { href: '/manager/orders', label: 'Заказы', count: c.waiting },
-            { href: '/manager/exchange', label: 'Обмен с 1С', count: c.errors },
-            { href: '/manager/clients', label: 'Контрагенты' },
-            { href: '/manager/agreements', label: 'Соглашения' },
-            { href: '/manager/team', label: 'Сотрудники' },
+            { href: '/manager', label: 'Дашборд' },
+            { href: '/manager/orders', label: 'Продажи', count: c.waiting, match: ['/manager/orders'] },
+            { href: '/manager/agreements', label: 'Маркетинг', match: ['/manager/agreements'] },
+            { href: '/manager/finance', label: 'Финансы' },
+            { href: '/manager/reports', label: 'Отчёты' },
+            { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team'] },
           ]} />
           <div className="userbox">
-            <div><strong>{user.full_name}</strong>{ROLE[user.role]}</div>
+            <a href="/manager/profile" className="userbox-name" title="Личный кабинет">
+              <strong>{user.full_name}</strong>
+              <span className="userbox-role">{ROLE[user.role]}</span>
+              <span className="userbox-short">Профиль</span>
+            </a>
+            <a href="/manager/exchange" className={`btn small ${c.errors ? 'alert' : ''}`} title="Журнал обмена с 1С">
+              Обмен с 1С{c.errors ? <span className="count">{c.errors}</span> : null}
+            </a>
             <form action={logout}><button className="btn small">Выйти</button></form>
           </div>
         </div>

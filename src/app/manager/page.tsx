@@ -29,7 +29,7 @@ export default async function ManagerHome() {
 
   return (
     <div className="stack">
-      <div className="page-head"><h1>Сводка</h1></div>
+      <div className="page-head"><h1>Дашборд</h1></div>
       <div className="tiles">
         <div className={`tile ${waiting.length ? 'warn' : ''}`}>
           <div className="label">Ждут подтверждения</div><div className="value">{waiting.length}</div>

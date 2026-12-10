@@ -63,6 +63,13 @@ p { margin: 0 0 12px; }
 .userbox a.userbox-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .userbox a.userbox-name:hover { text-decoration: none; }
 .userbox a.userbox-name:hover strong { color: var(--accent-ink); }
+.userbox a.userbox-name .userbox-role { display: block; }
+.userbox a.userbox-name .userbox-short { display: none; }
+.btn .count {
+  display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px;
+  background: var(--bad); color: #fff; font-size: 11px; text-align: center; line-height: 17px;
+}
+.btn.alert { border-color: var(--bad); color: var(--bad); }
 
 .page { max-width: 1200px; margin: 0 auto; padding: 28px 20px 64px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
@@ -171,6 +178,10 @@ input::placeholder { color: #b9b3a8; }
   .nav a { padding: 6px 10px; white-space: nowrap; }
   .userbox { margin-left: auto; }
   .userbox > div, .userbox > a.userbox-name { display: none; }
+  /* У менеджера имя ведёт в личный кабинет: на узком экране вместо имени — «Профиль». */
+  .userbox > a.userbox-name:has(.userbox-short) { display: block; }
+  .userbox a.userbox-name strong, .userbox a.userbox-name .userbox-role { display: none; }
+  .userbox a.userbox-name .userbox-short { display: inline; color: var(--accent-ink); font-weight: 500; }
   .page { padding: 20px 14px 48px; }
   table.data th, table.data td { padding: 8px 10px; }
   .hide-sm { display: none; }

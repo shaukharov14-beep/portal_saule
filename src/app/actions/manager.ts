@@ -5,7 +5,7 @@ import { normalizeEmail, requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
 import { confirmOrder, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
-import { addCounterpartyFile, removeCounterpartyFile } from '@/lib/portal/profile';
+import { addCounterpartyFile, removeCounterpartyFile, saveContact } from '@/lib/portal/profile';
 
 async function orderAction(form: FormData, run: (number: string, comment: string) => Promise<void>, ok: string) {
   const number = String(form.get('number') ?? '');
@@ -113,4 +113,18 @@ export async function managerUploadFile(form: FormData) {
 export async function managerRemoveFile(form: FormData) {
   const { u, id, back } = await managerCounterparty(form);
   await runOn(back, 'Файл удалён', () => removeCounterpartyFile(db(), u, id, String(form.get('id') ?? ''), false));
+}
+
+/** Личный кабинет сотрудника: ФИО, должность, телефон. Email (логин) меняет администратор. */
+export async function saveManagerProfile(form: FormData) {
+  const u = await requireManager();
+  const back = '/manager/profile';
+  try {
+    await saveContact(db(), u, form);
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(back, 'ok', 'Профиль сохранён'));
 }

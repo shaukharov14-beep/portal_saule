@@ -2,13 +2,16 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
-export function NavLinks({ items }: { items: { href: string; label: string; count?: number }[] }) {
+const under = (path: string, href: string) => path === href || path.startsWith(href + '/');
+
+/** Главное меню. match — разделы, при которых пункт подсвечен (блок меню объединяет несколько страниц). */
+export function NavLinks({ items }: { items: { href: string; label: string; count?: number; match?: string[] }[] }) {
   const path = usePathname();
   return (
     <nav className="nav">
       {items.map((i) => {
         const root = i.href === '/' || i.href === '/manager';
-        const active = root ? path === i.href : path === i.href || path.startsWith(i.href + '/');
+        const active = root ? path === i.href : (i.match ?? [i.href]).some((m) => under(path, m));
         return (
           <Link key={i.href} href={i.href} aria-current={active ? 'page' : undefined}>
             {i.label}
@@ -20,13 +23,13 @@ export function NavLinks({ items }: { items: { href: string; label: string; coun
   );
 }
 
-/** Вкладки внутри раздела: активна только точно совпадающая. */
-export function NavTabs({ items }: { items: { href: string; label: string }[] }) {
+/** Вкладки внутри раздела: активна точно совпадающая, а с nested — и вложенные страницы. */
+export function NavTabs({ items, nested = false }: { items: { href: string; label: string }[]; nested?: boolean }) {
   const path = usePathname();
   return (
     <nav className="tabs" style={{ marginBottom: 0 }}>
       {items.map((i) => (
-        <Link key={i.href} href={i.href} aria-current={path === i.href ? 'page' : undefined}>{i.label}</Link>
+        <Link key={i.href} href={i.href} aria-current={(nested ? under(path, i.href) : path === i.href) ? 'page' : undefined}>{i.label}</Link>
       ))}
     </nav>
   );

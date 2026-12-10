@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { clearCart, placeOrder, setCartQty } from '@/app/actions/client';
+import { ConfirmButton } from '@/components/ConfirmButton';
 import { Empty, Flash } from '@/components/ui';
 import { fmtMoney, fmtQty, toCents } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
@@ -90,9 +91,20 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
               <textarea name="comment" maxLength={1000} placeholder="Например: желаемая дата отгрузки, адрес склада" />
             </label>
             <div className="row">
-              <button className="btn primary" disabled={blocked}>Отправить заказ на {fmtMoney(total, cur)}</button>
+              <ConfirmButton className="btn primary" disabled={blocked}
+                title="Отправить заказ?"
+                message={<>Сумма заказа {fmtMoney(total, cur)}, позиций: {lines.length}. {warnings.length > 0
+                  ? 'Заказ уйдёт менеджеру на согласование.'
+                  : 'Заказ уйдёт менеджеру на подтверждение.'}</>}
+                confirmLabel="Да, отправить" cancelLabel="Вернуться к корзине">
+                Отправить заказ на {fmtMoney(total, cur)}
+              </ConfirmButton>
               <span className="spacer" />
-              <button className="btn link danger" formAction={clearCart}>Очистить корзину</button>
+              <ConfirmButton className="btn link danger" tone="danger" formAction={clearCart}
+                title="Очистить корзину?" message="Все позиции будут удалены из корзины."
+                confirmLabel="Да, очистить" cancelLabel="Не очищать">
+                Очистить корзину
+              </ConfirmButton>
             </div>
           </form>
         </>

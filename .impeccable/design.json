@@ -1,0 +1,319 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T05:23:21.071Z",
+  "title": "Design System: Портал контрагентов КФ «Сауле»",
+  "extensions": {
+    "colorMeta": {
+      "saule-orange": {
+        "role": "primary",
+        "displayName": "Солнечный оранжевый «Сауле»",
+        "canonical": "#d9831f",
+        "tonalRamp": [
+          "oklch(15% 0.056 62)",
+          "oklch(25% 0.140 62)",
+          "oklch(35% 0.140 62)",
+          "oklch(45% 0.140 62)",
+          "oklch(58% 0.140 62)",
+          "oklch(70% 0.140 62)",
+          "oklch(85% 0.140 62)",
+          "oklch(95% 0.056 62)"
+        ]
+      },
+      "saule-orange-ink": {
+        "role": "primary",
+        "displayName": "Жжёный оранжевый",
+        "canonical": "#8a4a06"
+      },
+      "saule-orange-soft": {
+        "role": "primary",
+        "displayName": "Абрикосовая плашка",
+        "canonical": "#fbefdf"
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Бумага",
+        "canonical": "#f6f4ef",
+        "tonalRamp": [
+          "oklch(15% 0.005 80)",
+          "oklch(25% 0.012 80)",
+          "oklch(35% 0.012 80)",
+          "oklch(45% 0.012 80)",
+          "oklch(58% 0.012 80)",
+          "oklch(70% 0.012 80)",
+          "oklch(85% 0.012 80)",
+          "oklch(95% 0.005 80)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Белый лист",
+        "canonical": "#ffffff"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Чернила",
+        "canonical": "#1f1d1a"
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Карандаш",
+        "canonical": "#5b5750"
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Графит",
+        "canonical": "#8d887f"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Линия",
+        "canonical": "#e6e1d8"
+      },
+      "ok": {
+        "role": "status",
+        "displayName": "Готово",
+        "canonical": "#2f7d4f",
+        "tonalRamp": [
+          "oklch(15% 0.040 150)",
+          "oklch(25% 0.100 150)",
+          "oklch(35% 0.100 150)",
+          "oklch(45% 0.100 150)",
+          "oklch(58% 0.100 150)",
+          "oklch(70% 0.100 150)",
+          "oklch(85% 0.100 150)",
+          "oklch(95% 0.040 150)"
+        ]
+      },
+      "warn": {
+        "role": "status",
+        "displayName": "Внимание",
+        "canonical": "#a8670a",
+        "tonalRamp": [
+          "oklch(15% 0.052 70)",
+          "oklch(25% 0.130 70)",
+          "oklch(35% 0.130 70)",
+          "oklch(45% 0.130 70)",
+          "oklch(58% 0.130 70)",
+          "oklch(70% 0.130 70)",
+          "oklch(85% 0.130 70)",
+          "oklch(95% 0.052 70)"
+        ]
+      },
+      "bad": {
+        "role": "status",
+        "displayName": "Проблема",
+        "canonical": "#b3372b",
+        "tonalRamp": [
+          "oklch(15% 0.060 28)",
+          "oklch(25% 0.150 28)",
+          "oklch(35% 0.150 28)",
+          "oklch(45% 0.150 28)",
+          "oklch(58% 0.150 28)",
+          "oklch(70% 0.150 28)",
+          "oklch(85% 0.150 28)",
+          "oklch(95% 0.060 28)"
+        ]
+      },
+      "info": {
+        "role": "status",
+        "displayName": "Информация",
+        "canonical": "#2c5f9e",
+        "tonalRamp": [
+          "oklch(15% 0.044 255)",
+          "oklch(25% 0.110 255)",
+          "oklch(35% 0.110 255)",
+          "oklch(45% 0.110 255)",
+          "oklch(58% 0.110 255)",
+          "oklch(70% 0.110 255)",
+          "oklch(85% 0.110 255)",
+          "oklch(95% 0.044 255)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Заголовок страницы, один на экран."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Заголовок карточки или блока."
+      },
+      "metric": {
+        "displayName": "Metric",
+        "purpose": "Значение в плитке показателя."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Основной текст, ячейки таблиц, поля."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Подписи полей и вторичная информация."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Заголовки колонок, бейджи, метки показателей (прописные)."
+      }
+    },
+    "shadows": [
+      {
+        "name": "sheet",
+        "value": "0 1px 2px rgba(31,29,26,.06), 0 1px 1px rgba(31,29,26,.04)",
+        "purpose": "Карточки и карточки доски, всегда с рамкой."
+      },
+      {
+        "name": "float",
+        "value": "0 8px 28px rgba(31,29,26,.18)",
+        "purpose": "Плавающая панель корзины."
+      },
+      {
+        "name": "dialog",
+        "value": "0 12px 40px rgba(0,0,0,.18)",
+        "purpose": "Окно подтверждения."
+      }
+    ],
+    "motion": [
+      {
+        "name": "float-in",
+        "value": "150ms ease-out",
+        "purpose": "Появление плавающей панели корзины снизу."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "720px"
+      },
+      {
+        "name": "container",
+        "value": "1200px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Обычная кнопка",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Любое действие, кроме главного.",
+      "html": "<button class=\"ds-btn\">Повторить</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid #e6e1d8;background:#fff;color:#1f1d1a;font:550 15px/1.5 system-ui,sans-serif;cursor:pointer}.ds-btn:hover{background:#f6f4ef}.ds-btn:focus-visible{outline:2px solid #d9831f;outline-offset:2px}.ds-btn:active{background:#efece5}"
+    },
+    {
+      "name": "Главная кнопка",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Одно главное действие на экране.",
+      "html": "<button class=\"ds-btn-primary\">Подтвердить заказ</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;padding:8px 14px;border-radius:8px;border:1px solid #d9831f;background:#d9831f;color:#fff;font:550 15px/1.5 system-ui,sans-serif;cursor:pointer}.ds-btn-primary:hover{background:#c77414}.ds-btn-primary:focus-visible{outline:2px solid #8a4a06;outline-offset:2px}.ds-btn-primary:active{background:#b56a12}"
+    },
+    {
+      "name": "Кнопка «Обмен с 1С»",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Тревожная кнопка со счётчиком ошибок обмена.",
+      "html": "<button class=\"ds-btn-alert\">Обмен с 1С <span class=\"ds-count\">3</span></button>",
+      "css": ".ds-btn-alert{display:inline-flex;align-items:center;padding:8px 14px;border-radius:8px;border:1px solid #b3372b;background:#fff;color:#b3372b;font:550 15px/1.5 system-ui,sans-serif;cursor:pointer}.ds-btn-alert:hover{background:#fbe5e2}.ds-btn-alert:focus-visible{outline:2px solid #b3372b;outline-offset:2px}.ds-btn-alert:active{background:#f6d3ce}.ds-count{display:inline-block;min-width:18px;padding:0 5px;margin-left:6px;border-radius:9px;background:#b3372b;color:#fff;font-size:11px;line-height:17px;text-align:center}"
+    },
+    {
+      "name": "Поле ввода",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Поле с подписью сверху.",
+      "html": "<label class=\"ds-field\">Количество<input class=\"ds-input\" value=\"120\"></label>",
+      "css": ".ds-field{display:grid;gap:4px;font:13px/1.5 system-ui,sans-serif;color:#5b5750}.ds-input{font:15px/1.5 system-ui,sans-serif;color:#1f1d1a;background:#fff;border:1px solid #d8d2c6;border-radius:8px;padding:8px 10px}.ds-input:hover{border-color:#c9c2b4}.ds-input:focus-visible,.ds-input:focus{outline:2px solid #fbefdf;border-color:#d9831f}"
+    },
+    {
+      "name": "Меню в шапке",
+      "kind": "nav",
+      "refersTo": "nav-link-current",
+      "description": "Разделы с текущим пунктом и счётчиком.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Дашборд</a><a href=\"#\">Продажи <span class=\"ds-ncount\">2</span></a><a href=\"#\">Финансы</a></nav>",
+      "css": ".ds-nav{display:flex;gap:4px;font:500 15px/1.5 system-ui,sans-serif}.ds-nav a{padding:7px 10px;border-radius:8px;color:#5b5750;text-decoration:none}.ds-nav a:hover{background:#f6f4ef;color:#1f1d1a}.ds-nav a:focus-visible{outline:2px solid #d9831f}.ds-nav a:active{background:#efece5}.ds-nav a[aria-current=page]{background:#fbefdf;color:#8a4a06}.ds-ncount{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:10px;background:#d9831f;color:#fff;font-size:12px;line-height:18px;text-align:center}"
+    },
+    {
+      "name": "Бейджи статусов",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Статус одним словом на мягком фоне.",
+      "html": "<span class=\"ds-badge ds-ok\">Оплачен</span> <span class=\"ds-badge ds-warn\">Ждёт решения</span> <span class=\"ds-badge ds-bad\">Ошибка 1С</span> <span class=\"ds-badge ds-info\">Отгружен</span>",
+      "css": ".ds-badge{display:inline-block;padding:2px 9px;border-radius:999px;font:600 12px/1.5 system-ui,sans-serif;white-space:nowrap}.ds-ok{background:#e3f2e8;color:#2f7d4f}.ds-warn{background:#fdf1d8;color:#a8670a}.ds-bad{background:#fbe5e2;color:#b3372b}.ds-info{background:#e3edf9;color:#2c5f9e}"
+    },
+    {
+      "name": "Плитка показателя",
+      "kind": "card",
+      "refersTo": "tile",
+      "description": "Показатель дашборда; .warn/.bad — когда нужен взгляд.",
+      "html": "<div class=\"ds-tile\"><div class=\"ds-label\">Выручка, ₸ без НДС</div><div class=\"ds-value\">48 210 500 <span class=\"ds-delta\">+12%</span></div><div class=\"ds-hint\">план 52 000 000</div></div>",
+      "css": ".ds-tile{background:#fff;border:1px solid #e6e1d8;border-radius:10px;padding:16px 18px;font-family:system-ui,sans-serif;max-width:260px}.ds-label{color:#5b5750;font-size:13px}.ds-value{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;margin-top:2px;color:#1f1d1a}.ds-delta{font-size:13px;font-weight:600;color:#2f7d4f}.ds-hint{color:#8d887f;font-size:12px;margin-top:2px}"
+    },
+    {
+      "name": "Таблица данных",
+      "kind": "custom",
+      "refersTo": "table-header",
+      "description": "Главная рабочая поверхность: заказы, сальдо, документы.",
+      "html": "<div class=\"ds-card\"><table class=\"ds-table\"><thead><tr><th>Заказ</th><th>Статус</th><th class=\"ds-num\">Сумма</th></tr></thead><tbody><tr><td>№ 1042</td><td><span class=\"ds-b\">Подтверждён</span></td><td class=\"ds-num\">1 250 000 ₸</td></tr><tr><td>№ 1043</td><td><span class=\"ds-b ds-w\">Ждёт решения</span></td><td class=\"ds-num\">8 400 $</td></tr></tbody></table></div>",
+      "css": ".ds-card{background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 1px 2px rgba(31,29,26,.06),0 1px 1px rgba(31,29,26,.04);overflow:hidden;font:15px/1.5 system-ui,sans-serif;color:#1f1d1a}.ds-table{width:100%;border-collapse:collapse}.ds-table th,.ds-table td{padding:10px 14px;border-bottom:1px solid #e6e1d8;text-align:left}.ds-table th{font-size:12px;font-weight:600;color:#8d887f;text-transform:uppercase;letter-spacing:.04em;background:#fbfaf7}.ds-table tbody tr:last-child td{border-bottom:0}.ds-table tbody tr:hover td{background:#fcfbf8}.ds-num{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}.ds-b{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:#e3f2e8;color:#2f7d4f}.ds-w{background:#fdf1d8;color:#a8670a}"
+    },
+    {
+      "name": "Карточка доски этапов",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "Клиент на доске CRM: показатели и следующий шаг.",
+      "html": "<div class=\"ds-col\"><div class=\"ds-bcard\" tabindex=\"0\"><div class=\"ds-bname\">ТОО «Алем Дистрибьюшн»</div><div class=\"ds-next\">Звонок по сверке<br><b>вчера</b></div></div></div>",
+      "css": ".ds-col{background:#efece5;border-radius:10px;padding:10px;max-width:240px;font:15px/1.5 system-ui,sans-serif}.ds-bcard{background:#fff;border:1px solid #e6e1d8;border-radius:8px;padding:10px 12px;box-shadow:0 1px 2px rgba(31,29,26,.06),0 1px 1px rgba(31,29,26,.04);cursor:grab;display:grid;gap:6px}.ds-bcard:hover{border-color:#d8d2c6}.ds-bcard:focus-visible{outline:2px solid #d9831f}.ds-bcard:active{cursor:grabbing}.ds-bname{font-weight:600;color:#1f1d1a;line-height:1.3}.ds-next{font-size:13px;padding:6px 8px;border-radius:6px;background:#fbe5e2;color:#7d2219}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Диспетчерская фабрики",
+    "overview": "Портал — это пульт, а не витрина. Менеджер открывает его утром и за несколько секунд должен увидеть, что требует решения: заказ ждёт подтверждения, обмен с 1С дал ошибку, у клиента просрочка, шаг по клиенту просрочен. Контрагент так же быстро видит, где его заказ, сколько он должен и какие документы пришли. Всё остальное спокойно и одинаково, чтобы сигналы читались сразу.\n\nОснова — тёплый бумажный фон, белые рабочие поверхности с тонкой линией и точные цифры в колонках. Цвет почти не украшает: оранжевый «Сауле» отмечает главное действие и текущее место, а зелёный, янтарный, красный и синий говорят только о состоянии (готово, внимание, проблема, информация). Если на экране много цвета, значит, на нём много проблем, и это правда, а не оформление.\n\nПортал не похож на 1С (серые формы, где всё одинаково важно), на интернет-магазин (баннеры, акции, крупные картинки), на тёмный IT-дашборд (неон, градиенты) и на кондитерскую обёртку (мультяшная яркость). Это спокойный рабочий инструмент для ежедневной работы за ПК.\n\n**Пока нет брендбука.** Оранжевый акцент и системный шрифт выбраны без него. Брендбук компании есть, но в репозитории его пока нет. Когда он появится, цвета и шрифт сверяются с ним, а этот файл обновляется.",
+    "keyCharacteristics": [
+      "Сигнал важнее оформления: цвет и счётчики появляются только там, где нужно действие.",
+      "Тёплая бумага, белые поверхности, тонкие линии, почти незаметная тень.",
+      "Цифры — табличные (`tnum`), выровнены вправо, суммы в своей валюте.",
+      "Одна ширина страницы (1200px), один ритм отступов, плотность рабочего инструмента.",
+      "Знакомые элементы: вкладки, таблицы, плитки показателей, бейджи статусов, доска этапов."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Rule",
+        "body": "Цвет состояния появляется только тогда, когда у объекта действительно есть это состояние. Красный, янтарный и зелёный никогда не используются для украшения, разделов или «живости».",
+        "section": "colors"
+      },
+      {
+        "name": "The One Orange Rule",
+        "body": "На экране одна главная оранжевая кнопка. Остальные действия — обычные белые кнопки или ссылки.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Все суммы, количества и проценты — с табличными цифрами (`font-variant-numeric: tabular-nums`), выровнены вправо и не переносятся (`.num`).",
+        "section": "typography"
+      },
+      {
+        "name": "The Paper Rule",
+        "body": "Карточки и таблицы не «парят»: у них всегда есть рамка, а тень лишь едва заметна. Сильная тень — только у плавающей панели и окна.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** показывать в первую очередь то, что требует решения: счётчики в меню, бейджи сигналов, плитки `.warn` и `.bad`.",
+      "**Do** выравнивать числа вправо с табличными цифрами (`.num`) и подписывать валюту у каждой суммы.",
+      "**Do** держать одну главную оранжевую кнопку (#d9831f) на экран.",
+      "**Do** отделять поверхности рамкой #e6e1d8 и тенью «лист», а не крупными тенями.",
+      "**Do** использовать имеющиеся классы (`.card`, `.tile`, `table.data`, `.badge`, `.btn`, `.tabs`, `.seg`) прежде, чем придумывать новый элемент.",
+      "**Do** проверять экран на ширине 720px и ниже: меню прокручивается, таблицы прокручиваются, доска в одну колонку.",
+      "**Do** оставлять место под более длинные подписи на казахском и английском."
+    ],
+    "donts": [
+      "**Don't** делать экран похожим на 1С: серые формы, мелкий текст, всё одинаково важно.",
+      "**Don't** превращать кабинет в интернет-магазин: баннеры, акции, крупные картинки, призывы «купить».",
+      "**Don't** использовать тёмный фон, неон, градиенты и «крипто»-стиль.",
+      "**Don't** уходить в мультяшную яркость кондитерских обёрток.",
+      "**Don't** красить элементы в красный, янтарный или зелёный без реального состояния.",
+      "**Don't** складывать суммы разных валют в один итог.",
+      "**Don't** менять оранжевый акцент или шрифт «на вкус» — только по брендбуку."
+    ]
+  }
+}

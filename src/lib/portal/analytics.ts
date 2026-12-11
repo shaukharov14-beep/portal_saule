@@ -9,6 +9,7 @@
 //   ROI факт — за выбранный период по потраченным суммам; ROI план — на год: плановый прирост против всего бюджета.
 import type { Sql } from '../db';
 import { normName, readTable, TableError, toDecimal, toMonth, findHeader, monthByName, type Grid } from '../tabular';
+import { salesRows } from './crm';
 import { PortalError } from './orders';
 
 type Actor = { user_id: string; tenant_id: string };
@@ -326,6 +327,20 @@ export type CpRow = {
   revenue: number; margin_pct: number | null; gross: number | null; cost_coverage: number | null;
   mkt_fact: number; profit: number | null; profitability: number | null; roi_fact: number | null;
   base_year_kg: number; plan_year_kg: number; mkt_year: number; roi_plan: number | null;
+  /** Казахстан — договоры в тенге, экспорт — в валюте. */
+  segment: 'kz' | 'export';
+  /** Маржа на кг и цена за кг без НДС (для оценки прироста от маркетинга). */
+  mpk: number | null; price_kg: number | null;
+  /** Последний месяц периода: отгрузки и выручка. */
+  last_kg: number; last_rev: number;
+};
+
+export type ExpenseRow = {
+  id: string; cp_id: string; client: string; title: string; kind: string; status: 'plan' | 'fact';
+  period_from: string; period_to: string; amount: number;
+  /** Потрачено в пределах периода дашборда (сумма делится по дням). */
+  spent: number;
+  incr_kg: number | null; incr_rev: number | null; incr_margin: number | null; roi: number | null;
 };
 
 /**
@@ -343,21 +358,38 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     marketingFor(sql, tenantId, iso(year, 1), lastDay),
     marketingFor(sql, tenantId, iso(year, 1), `${year}-12-31`),
   ]);
-  const cps = await sql`select id, name from counterparties where tenant_id = ${tenantId}`;
+  const [cps, expenses] = await Promise.all([
+    sql`select cp.id, cp.name,
+               exists (select 1 from contracts c where c.counterparty_id = cp.id and c.currency <> 'KZT')
+               and not exists (select 1 from contracts c where c.counterparty_id = cp.id and c.currency = 'KZT') as export
+        from counterparties cp where cp.tenant_id = ${tenantId}`,
+    sql`select id, counterparty_id as cp, title, kind, status, period_from::text, period_to::text, amount_kzt
+        from marketing_expenses
+        where tenant_id = ${tenantId} and deleted_at is null and period_from <= ${lastDay}::date and period_to >= ${iso(year, 1)}::date
+        order by period_from, title`,
+  ]);
   const nameOf = new Map(cps.map((c) => [c.id as string, c.name as string]));
+  const exportOf = new Map(cps.map((c) => [c.id as string, Boolean(c.export)]));
 
   const cur = (m: string) => m >= iso(year, 1) && m < periodEnd;
   const base = (m: string) => m >= iso(year - 1, 1) && m < nextMonth(year - 1, through);
   const baseYear = (m: string) => m < iso(year, 1);
 
-  type Acc = { kg: number; base_kg: number; base_year_kg: number; rev: number; rev_costed: number; kg_costed: number; cogs: number; mkt_fact: number; mkt_year: number };
+  type Acc = { kg: number; base_kg: number; base_year_kg: number; rev: number; rev_costed: number; kg_costed: number; cogs: number; mkt_fact: number; mkt_year: number; last_kg: number; last_rev: number };
   const acc = new Map<string, Acc>();
   const get = (id: string) => {
     let a = acc.get(id);
-    if (!a) acc.set(id, (a = { kg: 0, base_kg: 0, base_year_kg: 0, rev: 0, rev_costed: 0, kg_costed: 0, cogs: 0, mkt_fact: 0, mkt_year: 0 }));
+    if (!a) acc.set(id, (a = { kg: 0, base_kg: 0, base_year_kg: 0, rev: 0, rev_costed: 0, kg_costed: 0, cogs: 0, mkt_fact: 0, mkt_year: 0, last_kg: 0, last_rev: 0 }));
     return a;
   };
-  const months = Array.from({ length: 12 }, (_, i) => ({ m: i + 1, fact: 0, base: 0, plan: 0, revenue: 0, hasFact: false }));
+  const months = Array.from({ length: 12 }, (_, i) => ({ m: i + 1, fact: 0, base: 0, plan: 0, revenue: 0, hasFact: false, clients: 0 }));
+  // Помесячные тонны по контрагенту: [год][месяц] — для прироста от маркетинговых мероприятий.
+  const kgBy = new Map<string, { cur: number[]; prev: number[] }>();
+  const kgOf = (id: string) => {
+    let x = kgBy.get(id);
+    if (!x) kgBy.set(id, (x = { cur: Array(12).fill(0), prev: Array(12).fill(0) }));
+    return x;
+  };
   let noRate = 0;
   let fromHistory = false;
   let histNoAmount = 0;
@@ -368,6 +400,9 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     const mi = Number(s.m.slice(5, 7)) - 1;
     if (s.m >= iso(year, 1)) {
       months[mi].fact += kg; months[mi].revenue += n(s.rev); months[mi].hasFact = true;
+      if (kg > 0 || n(s.rev) > 0) months[mi].clients += 1;
+      kgOf(s.cp).cur[mi] += kg;
+      if (mi === through - 1) { a.last_kg += kg; a.last_rev += n(s.rev); }
       if (cur(s.m)) {
         a.kg += kg; a.rev += n(s.rev); a.rev_costed += n(s.rev_costed); a.kg_costed += n(s.kg_costed); a.cogs += n(s.cogs);
         noRate += n(s.no_rate);
@@ -376,6 +411,7 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
       }
     } else {
       months[mi].base += kg; months[mi].plan += kg * k;
+      kgOf(s.cp).prev[mi] += kg;
       if (baseYear(s.m)) a.base_year_kg += kg;
       if (base(s.m)) a.base_kg += s.m === iso(year - 1, through) ? kg * partial : kg;
     }
@@ -407,6 +443,9 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
       roi_fact: a.mkt_fact > 0 && mpk !== null ? (growth * mpk - a.mkt_fact) / a.mkt_fact : null,
       base_year_kg: a.base_year_kg, plan_year_kg: planYear, mkt_year: a.mkt_year,
       roi_plan: a.mkt_year > 0 && mpk !== null ? ((planYear - a.base_year_kg) * mpk - a.mkt_year) / a.mkt_year : null,
+      segment: exportOf.get(id) ? 'export' : 'kz',
+      mpk, price_kg: a.kg > 0 && a.rev > 0 ? a.rev / a.kg : null,
+      last_kg: a.last_kg, last_rev: a.last_rev,
     });
   }
   rows.sort((x, y) => y.revenue - x.revenue || y.kg - x.kg || y.base_year_kg - x.base_year_kg);
@@ -444,7 +483,126 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
       (select count(*) from sales_history where tenant_id = ${tenantId} and month >= ${iso(year - 1, 1)} and month < ${iso(year, 1)})::int as history_base_rows`;
 
   const q = quality as unknown as { no_weight: number; no_cost: number; history_base_rows: number };
-  return { settings, rows, totals, months, quality: { ...q, no_rate: noRate, from_history: fromHistory, hist_no_amount: histNoAmount } };
+
+  // Разрезы: Казахстан (тенговые договоры) и экспорт.
+  const segments = (['kz', 'export'] as const).map((seg) => {
+    const rs = rows.filter((r) => r.segment === seg);
+    const s = (f: (r: CpRow) => number | null) => rs.reduce((x, r) => x + (f(r) ?? 0), 0);
+    const plan = s((r) => r.plan_kg), kg = s((r) => r.kg), rev = s((r) => r.revenue), gross = s((r) => r.gross);
+    return { segment: seg, plan_kg: plan, kg, plan_pct: plan > 0 ? kg / plan : null, revenue: rev,
+      share: tot.revenue > 0 ? rev / tot.revenue : null, margin_pct: rev > 0 && companyMarginPct !== null ? gross / rev : null };
+  });
+
+  // Мероприятия: прирост к тем же дням прошлого года × маржа на кг клиента, против затрат.
+  const rowOf = new Map(rows.map((r) => [r.id, r]));
+  const yStart = iso(year, 1);
+  const expenseRows: ExpenseRow[] = expenses.map((e) => {
+    const from = e.period_from > yStart ? e.period_from : yStart;
+    const to = e.period_to < lastDay ? e.period_to : lastDay;
+    const total = dayDiff(e.period_from, e.period_to) + 1;
+    const inside = Math.max(0, dayDiff(from, to) + 1);
+    const amount = n(e.amount_kzt);
+    const spent = e.status === 'fact' ? (amount * inside) / total : 0;
+    const r = rowOf.get(e.cp);
+    const series = kgBy.get(e.cp);
+    let incrKg: number | null = null;
+    if (inside > 0 && series) {
+      incrKg = 0;
+      for (let mi = 0; mi < through; mi++) {
+        const mFrom = iso(year, mi + 1);
+        const mTo = new Date(Date.UTC(year, mi + 1, 0)).toISOString().slice(0, 10);
+        const ov = dayDiff(from > mFrom ? from : mFrom, to < mTo ? to : mTo) + 1;
+        if (ov <= 0) continue;
+        const dim = dayDiff(mFrom, mTo) + 1;
+        // Текущий месяц идёт не целиком: база прошлого года — пропорционально прошедшим дням.
+        const basePart = mi === through - 1 ? partial : 1;
+        incrKg += (ov / dim) * (series.cur[mi] - series.prev[mi] * basePart);
+      }
+    }
+    const incrMargin = incrKg !== null && r?.mpk != null ? incrKg * r.mpk : null;
+    return {
+      id: e.id, cp_id: e.cp, client: nameOf.get(e.cp) ?? '—', title: e.title, kind: e.kind, status: e.status,
+      period_from: e.period_from, period_to: e.period_to, amount, spent,
+      incr_kg: incrKg, incr_rev: incrKg !== null && r?.price_kg != null ? incrKg * r.price_kg : null, incr_margin: incrMargin,
+      roi: e.status === 'fact' && spent > 0 && incrMargin !== null ? (incrMargin - spent) / spent : null,
+    };
+  });
+
+  return {
+    settings, rows, totals, months, segments, expenses: expenseRows,
+    /** Sell-in контрагента, кг, за месяцы выбранного года с from по to включительно (1–12). */
+    sellinKg: (cp: string, from: number, to: number) => (kgBy.get(cp)?.cur ?? []).slice(from - 1, to).reduce((x, v) => x + v, 0),
+    quality: { ...q, no_rate: noRate, from_history: fromHistory, hist_no_amount: histNoAmount },
+  };
+}
+
+const MONTHS_RU = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+
+export type SelloutRow = { id: string; name: string; months: string; sellin_kg: number; sellout_kg: number; stock_kg: number | null; weeks: number | null; ratio: number | null };
+
+/**
+ * Sell-out из загрузок дистрибьюторов (обработанные, status = done) за период: тонны продаж в точки
+ * и остаток на складе дистрибьютора по последней загрузке. Запас в неделях = остаток / средние продажи в неделю.
+ */
+export async function selloutData(sql: Sql, tenantId: string, from: string, toExcl: string,
+  sellinKg: (cp: string, fromMonth: number, toMonth: number) => number): Promise<SelloutRow[]> {
+  const rows = await sql`
+    with u as (
+      select u.* from sellout_uploads u
+      where u.tenant_id = ${tenantId} and u.status = 'done' and u.period_from >= ${from}::date and u.period_to < ${toExcl}::date
+    ), sold as (
+      select u.counterparty_id as cp,
+             sum(l.qty * coalesce(p.weight_net, case when lower(p.unit) in ('кг', 'kg') then 1 end)) as kg,
+             min(u.period_from) as d1, max(u.period_to) as d2
+      from u join sellout_lines l on l.upload_id = u.id left join products p on p.id = l.product_id
+      group by 1
+    ), last_u as (
+      select distinct on (counterparty_id) id, counterparty_id from u order by counterparty_id, period_to desc, created_at desc
+    ), stock as (
+      select lu.counterparty_id as cp,
+             sum(l.stock_qty * coalesce(p.weight_net, case when lower(p.unit) in ('кг', 'kg') then 1 end)) as kg
+      from last_u lu join sellout_lines l on l.upload_id = lu.id left join products p on p.id = l.product_id
+      where l.stock_qty is not null group by 1
+    )
+    select s.cp, cp.name, s.kg, (s.d2 - s.d1 + 1) as days, st.kg as stock_kg, s.d1::text as d1, s.d2::text as d2
+    from sold s join counterparties cp on cp.id = s.cp left join stock st on st.cp = s.cp
+    order by s.kg desc nulls last`;
+  return rows.map((r) => {
+    const kg = n(r.kg);
+    const perWeek = Number(r.days) > 0 ? (kg / Number(r.days)) * 7 : 0;
+    const stock = r.stock_kg === null ? null : n(r.stock_kg);
+    // Sell-in — за те же месяцы, что покрывают загрузки sell-out.
+    const si = sellinKg(r.cp, Number(String(r.d1).slice(5, 7)), Number(String(r.d2).slice(5, 7)));
+    const m1 = Number(String(r.d1).slice(5, 7)), m2 = Number(String(r.d2).slice(5, 7));
+    return { id: r.cp, name: r.name, months: m1 === m2 ? MONTHS_RU[m1 - 1] : `${MONTHS_RU[m1 - 1]}–${MONTHS_RU[m2 - 1]}`, sellin_kg: si, sellout_kg: kg, stock_kg: stock,
+      weeks: stock !== null && perWeek > 0 ? stock / perWeek : null, ratio: si > 0 ? kg / si : null };
+  });
+}
+
+/** Покрытие АКБ / ОКБ по территориям за месяц (показатели CRM: введённые менеджером или из sell-out). */
+export async function coverageData(sql: Sql, tenantId: string, notAfter: string): Promise<{ month: string | null; rows: CoverageRow[] }> {
+  if (!(await hasTable(sql, 'territory_stats'))) return { month: null, rows: [] };
+  // Последний месяц с показателями, не позже выбранного периода.
+  const [m] = await sql`select max(month)::text as m from territory_stats where tenant_id = ${tenantId} and month <= ${notAfter}::date and okb is not null`;
+  if (!m?.m) return { month: null, rows: [] };
+  const month = String(m.m).slice(0, 10);
+  const rows = await salesRows(sql, tenantId, month);
+  const by = new Map<string, CoverageRow>();
+  for (const r of rows) {
+    if (r.okb === null || r.akb === null) continue;
+    const key = r.territory?.trim() || r.name;
+    const x = by.get(key) ?? { territory: key, okb: 0, akb: 0, clients: [] };
+    x.okb += r.okb; x.akb += r.akb; x.clients.push(r.name);
+    by.set(key, x);
+  }
+  return { month, rows: [...by.values()].sort((a, b) => b.akb / (b.okb || 1) - a.akb / (a.okb || 1)) };
+}
+export type CoverageRow = { territory: string; okb: number; akb: number; clients: string[] };
+
+async function hasTable(sql: Sql, name: string) {
+  const [r] = await sql`select to_regclass(${'public.' + name}) is not null as ok`;
+  return Boolean(r?.ok);
 }
 
 /** Заказы портала, которые сейчас в работе (живые данные). */

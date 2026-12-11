@@ -28,6 +28,8 @@ begin
     execute 'update territory_stats set updated_by = null where updated_by = any($1)' using coalesce(usr, '{}');
   end if;
 
+  delete from sellout_lines where upload_id in (select id from sellout_uploads where counterparty_id = any(coalesce(cps, '{}')));
+  delete from sellout_uploads where counterparty_id = any(coalesce(cps, '{}')) or uploaded_by = any(coalesce(usr, '{}'));
   delete from documents where counterparty_id = any(coalesce(cps, '{}'))
      or order_id in (select id from orders where counterparty_id = any(coalesce(cps, '{}')));
   delete from orders where counterparty_id = any(coalesce(cps, '{}'));

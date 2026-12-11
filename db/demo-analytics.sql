@@ -1,4 +1,4 @@
--- Демо-данные для дашборда: веса и себестоимость демо-товаров, история продаж, маркетинговые затраты, курс USD.
+-- Демо-данные для дашборда: веса и себестоимость демо-товаров, история продаж, маркетинговые затраты, курс USD, sell-out.
 -- Выполнить в Supabase → SQL Editor целиком ПОСЛЕ db/demo-data.sql и миграции 0004_analytics.sql.
 -- Удаляется вместе с остальными демо-данными: db/demo-remove.sql. В рабочей базе не выполнять.
 
@@ -61,9 +61,46 @@ begin
     ('demo-cp-tas', 'POS-материалы для дистрибьютора', 'pos', 12, 12, 250000, 'plan')
   ) as x(g, title, kind, m1, m2, amount, status)
   join counterparties c on c.guid_1c = x.g;
+
+  -- Sell-out (в рабочей базе его загружают дистрибьюторы, этап 6): по месяцу на загрузку за последние 3 месяца.
+  -- Точек — как АКБ в CRM (если миграция 0005 применена), продано = sell-in месяца × коэффициент, остаток — в последней загрузке.
+  for r in select * from (values
+    ('demo-cp-alm', 0.97, 3.0), ('demo-cp-shy', 0.78, 7.5), ('demo-cp-krg', 1.02, 2.5), ('demo-cp-akt', 0.90, 4.0), ('demo-cp-trz', 1.05, 1.5)
+  ) as x(g, ratio, weeks) loop
+    for m in 1..3 loop
+      declare
+        cp uuid; ms date := (date_trunc('month', now() at time zone 'Asia/Almaty') - make_interval(months => m))::date;
+        me date; kg numeric; pts int := 60; up uuid; prod uuid; w numeric;
+      begin
+        me := (ms + interval '1 month - 1 day')::date;
+        select id into cp from counterparties where guid_1c = r.g;
+        select p.id, p.weight_net into prod, w from products p where p.guid_1c = 'demo-W-450-NT';
+        if cp is null or prod is null then continue; end if;
+        select coalesce((select weight_kg from sales_history where counterparty_id = cp and month = ms),
+                        (select sum(sl.qty * coalesce(p.weight_net, 1)) from documents d join shipment_lines sl on sl.document_id = d.id
+                           join products p on p.id = sl.product_id
+                         where d.counterparty_id = cp and d.kind = 'shipment' and not d.deleted and d.doc_date between ms and me), 0) into kg;
+        if kg <= 0 then continue; end if;  -- нет отгрузок за месяц — нет и sell-out
+        if to_regclass('public.territory_stats') is not null then
+          execute 'select akb from territory_stats where counterparty_id = $1 and month = $2' into pts using cp, ms;
+          pts := coalesce(pts, 60);
+        end if;
+        insert into sellout_uploads (tenant_id, counterparty_id, period_from, period_to, status)
+        values (t, cp, ms, me, 'done') returning id into up;
+        insert into sellout_lines (upload_id, external_code, product_id, outlet, region, qty, amount)
+        select up, 'demo', prod, 'ТТ ' || i, null, round(kg * r.ratio / pts / w, 3), round(kg * r.ratio / pts * 2800, 2)
+        from generate_series(1, greatest(pts, 1)) i;
+        if m = 1 then
+          insert into sellout_lines (upload_id, external_code, product_id, outlet, qty, amount, stock_qty)
+          values (up, 'demo-stock', prod, null, 0, 0, round(kg * r.ratio / ((me - ms + 1) / 7.0) * r.weeks / w, 3));
+        end if;
+      end;
+    end loop;
+  end loop;
 end $$;
 
 select 'Демо-аналитика загружена' as result,
        (select count(*) from product_costs pc join products p on p.id = pc.product_id where p.guid_1c like 'demo-%') as sebestoimost,
        (select count(*) from sales_history h join counterparties c on c.id = h.counterparty_id where c.guid_1c like 'demo-%') as istoriya,
-       (select count(*) from marketing_expenses e join counterparties c on c.id = e.counterparty_id where c.guid_1c like 'demo-%') as marketing;
+       (select count(*) from marketing_expenses e join counterparties c on c.id = e.counterparty_id where c.guid_1c like 'demo-%') as marketing,
+       (select count(*) from sellout_uploads u join counterparties c on c.id = u.counterparty_id where c.guid_1c like 'demo-%') as sellout;

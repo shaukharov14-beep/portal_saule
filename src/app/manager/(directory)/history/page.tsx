@@ -35,7 +35,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         <h2>Правила расчёта</h2>
         <form action={updateAnalyticsSettings} className="form-grid">
           <input type="hidden" name="back" value="/manager/history" />
-          <label className="field">План = факт прошлого года +, %
+          <label className="field">Прирост плана к прошлому году, %
             <input name="plan_growth_pct" inputMode="decimal" defaultValue={num(settings.plan_growth_pct, settings.plan_growth_pct % 1 ? 1 : 0)} required />
           </label>
           <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

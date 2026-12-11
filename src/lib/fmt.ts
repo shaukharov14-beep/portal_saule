@@ -38,8 +38,13 @@ export function pctSigned(v: number | null | undefined, digits = 0): string {
   return `${v > 0 ? '+' : v < 0 ? '−' : ''}${s}%`;
 }
 
-/** Класс цвета: хорошо / так себе / плохо. */
-export function tone(v: number | null | undefined, good: number, warn: number): string {
+/**
+ * Класс цвета: хорошо / так себе / плохо. Сравнивается значение, округлённое так же,
+ * как оно показано (digits — знаков после запятой в процентах), чтобы «80%» не было красным при пороге 80%.
+ */
+export function tone(v: number | null | undefined, good: number, warn: number, digits = 0): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '';
-  return v >= good ? 'tone-ok' : v >= warn ? 'tone-warn' : 'tone-bad';
+  const k = 10 ** digits;
+  const r = Math.round(v * 100 * k) / k / 100;
+  return r >= good ? 'tone-ok' : r >= warn ? 'tone-warn' : 'tone-bad';
 }

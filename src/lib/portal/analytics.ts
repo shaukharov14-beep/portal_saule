@@ -328,7 +328,12 @@ export type CpRow = {
   base_year_kg: number; plan_year_kg: number; mkt_year: number; roi_plan: number | null;
 };
 
-export async function dashboardData(sql: Sql, tenantId: string, year: number, through: number) {
+/**
+ * partial — доля последнего месяца периода, которая уже прошла (0..1). Для текущего месяца
+ * план и база прошлого года берутся пропорционально прошедшим дням, иначе 11 дней факта
+ * сравнивались бы с планом целого месяца.
+ */
+export async function dashboardData(sql: Sql, tenantId: string, year: number, through: number, partial = 1) {
   const settings = await getSettings(sql, tenantId);
   const k = 1 + settings.plan_growth_pct / 100;
   const sales = await salesByMonth(sql, tenantId, iso(year - 1, 1), iso(year + 1, 1), settings.amounts_include_vat);
@@ -372,7 +377,7 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     } else {
       months[mi].base += kg; months[mi].plan += kg * k;
       if (baseYear(s.m)) a.base_year_kg += kg;
-      if (base(s.m)) a.base_kg += kg;
+      if (base(s.m)) a.base_kg += s.m === iso(year - 1, through) ? kg * partial : kg;
     }
   }
   for (const r of mktPeriod) if (r.status === 'fact') get(r.cp).mkt_fact += n(r.amount);

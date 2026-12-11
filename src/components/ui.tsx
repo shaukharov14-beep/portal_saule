@@ -1,22 +1,16 @@
 import { DOC_KIND, ORDER_STATUS, ORDER_TONE, PAYMENT_STATUS, PAYMENT_TONE } from '@/lib/labels';
 
-export function Logo({ size = 30 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <circle cx="16" cy="16" r="7" fill="#d9831f" />
-      {Array.from({ length: 8 }, (_, i) => (
-        <rect key={i} x="15" y="1.5" width="2" height="5" rx="1" fill="#e9a13f"
-          transform={`rotate(${i * 45} 16 16)`} />
-      ))}
-    </svg>
-  );
+/** Логотип из брендбука (векторный, цветной). Не искажать и не перекрашивать. */
+export function Logo({ height = 34 }: { height?: number }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src="/saule-logo.svg" alt="Saule — Konditerlik fabrikasy" height={height} width={Math.round(height * 340 / 166)} className="brand-logo" />;
 }
 
 export function Brand({ subtitle }: { subtitle: string }) {
   return (
     <span className="brand">
       <Logo />
-      <span>Сауле<small>{subtitle}</small></span>
+      <small>{subtitle}</small>
     </span>
   );
 }

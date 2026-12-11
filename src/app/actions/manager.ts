@@ -10,7 +10,8 @@ import { addCounterpartyFile, removeCounterpartyFile, saveContact } from '@/lib/
 async function orderAction(form: FormData, run: (number: string, comment: string) => Promise<void>, ok: string) {
   const number = String(form.get('number') ?? '');
   const comment = String(form.get('comment') ?? '').trim().slice(0, 1000);
-  const back = `/manager/orders/${encodeURIComponent(number)}`;
+  // С дашборда действие возвращает на дашборд; другие адреса не принимаются.
+  const back = form.get('back') === '/manager' ? '/manager' : `/manager/orders/${encodeURIComponent(number)}`;
   try {
     await run(number, comment);
   } catch (e) {

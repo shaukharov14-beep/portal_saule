@@ -17,7 +17,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const q = (sp.q ?? '').trim();
   const onlyEmpty = sp.empty === '1';
   const products = await sql`
-    select id, sku, name, group_name, unit, pack_qty, weight_gross, weight_net, boxes_per_pallet, box_volume_m3
+    select id, sku, name, group_name, unit, pack_qty, weight_gross, weight_net, boxes_per_pallet, box_volume_m3, is_new
     from products
     where tenant_id = ${user.tenant_id} and active
       ${q ? sql`and (name ilike ${'%' + q + '%'} or sku ilike ${'%' + q + '%'})` : sql``}
@@ -35,10 +35,10 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Товары и упаковка</h1>
+          <h1>Товары, упаковка и новинки</h1>
           <p className="muted" style={{ margin: 0 }}>
             Клиент заказывает в штуках, коробках или паллетах и видит итог в деньгах, килограммах и кубах.
-            Вложение и вес — из 1С, коробок на паллете и объём коробки — здесь. Заполнено {stat.full} из {stat.n}.
+            Вложение и вес — из 1С, коробок на паллете и объём коробки — здесь. Заполнено {stat.full} из {stat.n}. «Новинка» — отметка в каталоге клиента; менеджер предлагает новинки при подтверждении заказа.
           </p>
         </div>
       </div>
@@ -73,6 +73,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                   <th className="num hide-sm">Вес брутто (1С)</th>
                   <th className="num">Коробок на паллете</th>
                   <th className="num">Объём коробки, м³</th>
+                  <th className="num">Новинка</th>
                 </tr>
               </thead>
               <tbody>
@@ -83,6 +84,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                     <td className="num hide-sm">{p.weight_gross ?? p.weight_net ? `${fmtQty(String(p.weight_gross ?? p.weight_net))} кг` : <span className="badge warn">нет</span>}</td>
                     <td className="num"><input className="qty" name={`pal_${p.id}`} inputMode="numeric" defaultValue={p.boxes_per_pallet ?? ''} aria-label={`Коробок на паллете: ${p.name}`} /></td>
                     <td className="num"><input className="qty" name={`vol_${p.id}`} inputMode="decimal" defaultValue={p.box_volume_m3 === null ? '' : fmtQty(String(p.box_volume_m3)).replace(/\s/g, '').replace(',', '.')} aria-label={`Объём коробки: ${p.name}`} /></td>
+                    <td className="num"><input type="checkbox" name={`new_${p.id}`} defaultChecked={p.is_new} aria-label={`Новинка: ${p.name}`} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -91,7 +93,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
         )}
         {products.length > 0 && (
           <div className="row" style={{ padding: 16, borderTop: '1px solid var(--line)' }}>
-            <button className="btn primary">Сохранить упаковку</button>
+            <button className="btn primary">Сохранить</button>
             {products.length === 300 && <span className="small muted">Показаны первые 300 — уточните поиск.</span>}
           </div>
         )}

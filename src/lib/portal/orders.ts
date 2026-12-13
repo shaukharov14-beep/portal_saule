@@ -1,6 +1,6 @@
 import type { Sql } from '../db';
 import { actorOf, type User } from '../auth';
-import { centsToString, fmtMoney, lineAmount, toCents, todayKz } from '../money';
+import { centsToString, fmtMoney, lineAmount, toCents, toMilli, todayKz } from '../money';
 import { catalogFor } from './catalog';
 
 export class PortalError extends Error {}
@@ -157,5 +157,60 @@ export async function retryExchange(sql: Sql, user: User, number: string) {
     await tx`update orders set exchange_error_code = null, exchange_error_message = null, updated_at = now() where id = ${o.id}`;
     await tx`insert into order_status_history (order_id, status, actor, comment)
              values (${o.id}, ${o.status}, ${actorOf(user)}, 'Повторная отправка в 1С')`;
+  });
+}
+
+/**
+ * Менеджер правит позиции до подтверждения: меняет количество, убирает, добавляет (например, новинку или забытую позицию).
+ * Цены уже оформленных строк не меняются; новые строки — по каталогу договора на дату заказа (со скидками).
+ * qty — новое количество по товарам (0 — убрать). Клиент видит изменения в ходе заказа.
+ */
+export async function editOrderLines(sql: Sql, user: User, number: string, qty: Map<string, string>, note: string | null) {
+  await sql.begin(async (tx) => {
+    const o = await lockForManager(tx as unknown as Sql, user, number);
+    if (!['submitted', 'needs_approval'].includes(o.status)) throw new PortalError('Позиции меняются только до подтверждения');
+    const [full] = await tx`select o.order_date, o.contract_id, c.price_type_id, o.currency from orders o
+                            join contracts c on c.id = o.contract_id where o.id = ${o.id}`;
+    const lines = await tx`select l.*, p.name from order_lines l join products p on p.id = l.product_id
+                           where l.order_id = ${o.id} order by l.line_no`;
+    const have = new Map(lines.map((l) => [l.product_id as string, l]));
+    const added = [...qty.entries()].filter(([pid, q]) => !have.has(pid) && toMilli(q) > 0n).map(([pid]) => pid);
+    const date = typeof full.order_date === 'string' ? full.order_date : full.order_date.toISOString().slice(0, 10);
+    const priced = added.length
+      ? await catalogFor(tx as unknown as Sql, user.tenant_id, { id: full.contract_id, price_type_id: full.price_type_id }, date, added)
+      : [];
+    if (priced.length !== added.length) throw new PortalError('У части добавленных товаров нет цены по договору на дату заказа');
+
+    const changes: string[] = [];
+    for (const l of lines) {
+      const q = qty.get(l.product_id);
+      if (q === undefined || toMilli(q) === toMilli(String(l.qty))) continue;
+      if (toMilli(q) === 0n) {
+        await tx`delete from order_lines where id = ${l.id}`;
+        changes.push(`убрано: ${l.name}`);
+      } else {
+        await tx`update order_lines set qty = ${q}, amount = ${centsToString(lineAmount(toCents(String(l.price)), q))} where id = ${l.id}`;
+        changes.push(`${l.name}: ${Number(l.qty)} → ${Number(q)}`);
+      }
+    }
+    let n = lines.reduce((m, l) => Math.max(m, Number(l.line_no)), 0);
+    for (const p of priced) {
+      const q = qty.get(p.product_id)!;
+      await tx`insert into order_lines (order_id, line_no, product_id, qty, base_price, discount_pct, price, amount, agreement_id)
+               values (${o.id}, ${++n}, ${p.product_id}, ${q}, ${p.base_price}, ${p.discount_pct}, ${p.price},
+                       ${centsToString(lineAmount(toCents(p.price), q))}, ${p.agreement_id})`;
+      changes.push(`добавлено${p.is_new ? ' (новинка)' : ''}: ${p.name} — ${Number(q)} ${p.unit}`);
+    }
+    if (changes.length === 0) throw new PortalError('Изменений нет');
+    const [left] = await tx`select count(*)::int as n, coalesce(sum(amount), 0) as total from order_lines where order_id = ${o.id}`;
+    if (left.n === 0) throw new PortalError('В заказе должна остаться хотя бы одна позиция — или отклоните заказ');
+    // Нумерация строк подряд: 1С получает line по порядку.
+    await tx`update order_lines l set line_no = r.rn + 100000 from (
+               select id, row_number() over (order by line_no) as rn from order_lines where order_id = ${o.id}) r where l.id = r.id`;
+    await tx`update order_lines set line_no = line_no - 100000 where order_id = ${o.id}`;
+    await tx`update orders set total = ${left.total}, updated_at = now() where id = ${o.id}`;
+    await tx`insert into order_status_history (order_id, status, actor, comment)
+             values (${o.id}, ${o.status}, ${actorOf(user)},
+                     ${`Менеджер изменил заказ: ${changes.join('; ')}. Сумма ${fmtMoney(String(left.total), full.currency)}${note ? `. ${note}` : ''}`})`;
   });
 }

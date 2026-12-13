@@ -12,7 +12,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
   const onlyOverdue = sp.overdue === '1';
   const balances = await sql`
     select cp.id as counterparty_id, cp.name as counterparty, c.number, c.currency, c.credit_limit, c.payment_delay_days,
-           b.debt, b.advance, b.overdue, b.as_of
+           b.debt, b.advance, b.overdue, b.as_of, b.contract_id
     from balances b
     join contracts c on c.id = b.contract_id
     join counterparties cp on cp.id = c.counterparty_id
@@ -60,7 +60,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
         <h2>Сальдо по договорам</h2>
         {balances.length === 0 ? <Empty>{onlyOverdue ? 'Просрочки нет.' : 'Сальдо ещё не приходило из 1С.'}</Empty> : (
           <div className="table-wrap"><table className="data">
-            <thead><tr><th>Контрагент</th><th>Договор</th><th className="num">Долг</th><th className="num">Просрочка</th><th className="num hide-sm">Аванс</th><th className="num hide-sm">Лимит</th><th className="hide-sm">На дату</th></tr></thead>
+            <thead><tr><th>Контрагент</th><th>Договор</th><th className="num">Долг</th><th className="num">Просрочка</th><th className="num hide-sm">Аванс</th><th className="num hide-sm">Лимит</th><th className="hide-sm">На дату</th><th /></tr></thead>
             <tbody>
               {balances.map((b) => (
                 <tr key={`${b.counterparty_id}-${b.number}`}>
@@ -71,6 +71,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
                   <td className="num hide-sm">{fmtMoney(String(b.advance), b.currency)}</td>
                   <td className="num hide-sm">{b.credit_limit == null ? '—' : fmtMoney(String(b.credit_limit), b.currency)}</td>
                   <td className="hide-sm small muted nowrap">{fmtDateTime(b.as_of)}</td>
+                  <td><a className="small" href={`/act?contract=${b.contract_id}&cp=${b.counterparty_id}`}>Акт сверки</a></td>
                 </tr>
               ))}
             </tbody>

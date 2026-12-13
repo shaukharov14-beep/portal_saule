@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createUser, managerRemoveFile, managerUploadFile } from '@/app/actions/manager';
 import { AgreementsTable } from '@/components/Agreements';
+import { ContractsTable, CreateContractForm, SealForm } from '@/components/Contracts';
 import { FilesTable, UploadForm } from '@/components/CounterpartyFiles';
 import { UsersTable } from '@/components/UsersTable';
 import { Empty, Flash, OrderBadge } from '@/components/ui';
@@ -9,6 +10,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
 import { listAgreements } from '@/lib/portal/agreements';
+import { imageDataUri, listDrafts } from '@/lib/portal/contracts';
 import { BUSINESS_SECTIONS, businessValue, COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
 
 export default async function ClientCard({ params, searchParams }: {
@@ -41,6 +43,9 @@ export default async function ClientCard({ params, searchParams }: {
   const files = await listCounterpartyFiles(sql, user.tenant_id, id);
   const agreements = await listAgreements(sql, user.tenant_id, id);
   const back = `/manager/clients/${id}`;
+  const drafts = await listDrafts(sql, user.tenant_id, id);
+  const [seal, stamp] = await Promise.all([imageDataUri(sql, user.tenant_id, anketa?.sign_file_id), imageDataUri(sql, user.tenant_id, anketa?.stamp_file_id)]);
+  const openDraft = drafts.some((d) => d.status === 'draft' || d.status === 'client_signed');
 
   return (
     <div className="stack">
@@ -72,6 +77,18 @@ export default async function ClientCard({ params, searchParams }: {
             </tbody>
           </table></div>
         )}
+      </section>
+
+      <section className="card flush">
+        <h2>Договор на портале</h2>
+        <ContractsTable rows={drafts as never} />
+        <div className="grid-2" style={{ padding: 20, alignItems: 'start' }}>
+          {openDraft ? <p className="muted small">Неподписанный договор уже есть — откройте его, чтобы подписать или отменить.</p> : <CreateContractForm counterpartyId={id} />}
+          <div className="stack" style={{ gap: 6 }}>
+            <strong className="small">Подпись и печать клиента</strong>
+            <SealForm sign={seal} stamp={stamp} counterpartyId={id} />
+          </div>
+        </div>
       </section>
 
       <div className="grid-2">

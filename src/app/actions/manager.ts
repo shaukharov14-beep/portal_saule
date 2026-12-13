@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { normalizeEmail, requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
-import { confirmOrder, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
+import { confirmOrder, editOrderLines, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
 import {
   addOrderFile, approvePaymentOrder, parseReadyDate, removeOrderFile, resolveClaim, saveOrderSettings, setReadyDate,
 } from '@/lib/portal/orderflow';
@@ -30,6 +30,27 @@ export async function managerConfirm(form: FormData) {
   const u = await requireManager();
   await orderAction(form, (n, c) => confirmOrder(db(), u, n, c || null, parseReadyDate(form.get('ready_date'), true)!),
     'Заказ подтверждён, клиент видит дату готовности. Заказ встал в очередь на выгрузку в 1С (до 2 минут).');
+}
+
+/** Правка позиций до подтверждения: qty_<товар> для строк, add_pid_N / add_qty_N для новых. */
+export async function managerEditLines(form: FormData) {
+  const u = await requireManager();
+  const qty = new Map<string, string>();
+  const num = (v: FormDataEntryValue | null) => {
+    const s = String(v ?? '').replace(/\s/g, '').replace(',', '.');
+    if (s && !/^\d{1,9}(\.\d{1,3})?$/.test(s)) throw new PortalError(`Количество «${s.slice(0, 12)}» — число`);
+    return s || '0';
+  };
+  await orderAction(form, async (n, c) => {
+    for (const [k, v] of form.entries()) {
+      if (k.startsWith('qty_') && /^[0-9a-f-]{36}$/i.test(k.slice(4))) qty.set(k.slice(4), num(v));
+    }
+    for (let i = 1; i <= 5; i++) {
+      const pid = String(form.get(`add_pid_${i}`) ?? '');
+      if (/^[0-9a-f-]{36}$/i.test(pid) && num(form.get(`add_qty_${i}`)) !== '0') qty.set(pid, num(form.get(`add_qty_${i}`)));
+    }
+    await editOrderLines(db(), u, n, qty, c || null);
+  }, 'Заказ изменён, клиент видит изменения в ходе заказа');
 }
 
 export async function managerReadyDate(form: FormData) {

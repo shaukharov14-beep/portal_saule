@@ -88,7 +88,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
                     rows.push(
                       <tr key={i.product_id}>
                         <td>
-                          {i.name}
+                          {i.name}{i.is_new && <> <span className="badge accent">Новинка</span></>}
                           <div className="small muted">{i.sku ? `арт. ${i.sku}` : ''}</div>
                         </td>
                         <td className="hide-sm muted small">

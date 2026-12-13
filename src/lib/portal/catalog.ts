@@ -38,6 +38,7 @@ export type CatalogItem = {
   weight_gross: string | null;
   weight_net: string | null;
   image_path: string | null;
+  is_new: boolean;
   base_price: string;      // цена по типу цен договора на дату
   discount_pct: string;    // максимальная действующая скидка (не суммируется)
   agreement_id: string | null;
@@ -76,7 +77,7 @@ export async function catalogFor(
 
   const rows = await sql`
     select p.id as product_id, p.sku, p.name, p.group_guid_1c, p.group_name, p.unit, p.pack_qty, p.boxes_per_pallet, p.box_volume_m3,
-           p.weight_gross, p.weight_net, p.image_path,
+           p.weight_gross, p.weight_net, p.image_path, p.is_new,
            pr.price as base_price
     from products p
     join lateral (

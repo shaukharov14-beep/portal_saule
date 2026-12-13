@@ -4,7 +4,7 @@ import { PortalError } from './orders';
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 
-/** Упаковка товаров (коробок на паллете, объём коробки) — хозяин портал, 1С её не передаёт. Поля box_<id>, vol_<id>. */
+/** Упаковка товаров (коробок на паллете, объём коробки) и отметка «новинка» — хозяин портал. Поля pal_<id>, vol_<id>, new_<id>. */
 export async function savePackaging(sql: Sql, user: User, form: FormData) {
   const rows = new Map<string, { pallet: number | null; vol: string | null }>();
   for (const [k, v] of form.entries()) {
@@ -24,7 +24,7 @@ export async function savePackaging(sql: Sql, user: User, form: FormData) {
   if (rows.size === 0) return;
   await sql.begin(async (tx) => {
     for (const [id, r] of rows) {
-      await tx`update products set boxes_per_pallet = ${r.pallet}, box_volume_m3 = ${r.vol}
+      await tx`update products set boxes_per_pallet = ${r.pallet}, box_volume_m3 = ${r.vol}, is_new = ${form.has(`new_${id}`)}
                where id = ${id} and tenant_id = ${user.tenant_id}`;
     }
   });

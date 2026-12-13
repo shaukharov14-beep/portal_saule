@@ -10,6 +10,7 @@ export default function ProfileLayout({ children }: { children: React.ReactNode 
         { href: '/profile', label: 'Анкета компании' },
         { href: '/profile/business', label: 'О бизнесе' },
         { href: '/profile/me', label: 'Мои контакты' },
+        { href: '/profile/contract', label: 'Договор' },
         { href: '/profile/files', label: 'Файлы' },
       ]} />
       {children}

@@ -26,7 +26,7 @@ export default async function ManagerLayout({ children }: { children: React.Reac
             { href: '/manager/agreements', label: 'Маркетинг', count: mk.n, match: ['/manager/agreements', '/manager/marketing'] },
             { href: '/manager/finance', label: 'Финансы' },
             { href: '/manager/reports', label: 'Отчёты' },
-            { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team', '/manager/products', '/manager/costs', '/manager/history'] },
+            { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team', '/manager/contracts', '/manager/products', '/manager/costs', '/manager/history'] },
           ]} />
           <div className="userbox">
             <a href="/manager/profile" className="userbox-name" title="Личный кабинет">

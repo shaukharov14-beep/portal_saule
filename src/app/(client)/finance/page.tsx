@@ -19,7 +19,10 @@ export default async function FinancePage() {
   return (
     <div className="stack">
       <div className="card flush">
-        <h2>Сальдо по договорам <span className="small muted" style={{ fontWeight: 400 }}>· каждый договор в своей валюте</span></h2>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+          <h2>Сальдо по договорам <span className="small muted" style={{ fontWeight: 400 }}>· каждый договор в своей валюте</span></h2>
+          <a className="btn" href="/act" style={{ marginRight: 16 }}>Акт сверки</a>
+        </div>
         <div className="table-wrap"><table className="data">
           <thead><tr><th>Договор</th><th className="num">Задолженность</th><th className="num">Просрочено</th><th className="num">Аванс</th><th className="num hide-sm">Кредитный лимит</th><th className="hide-sm">На дату</th></tr></thead>
           <tbody>

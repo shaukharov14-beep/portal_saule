@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
-  managerApprovePO, managerConfirm, managerReadyDate, managerReject, managerRemoveOrderFile, managerResolveClaim, managerRetry,
+  managerApprovePO, managerConfirm, managerEditLines, managerReadyDate, managerReject, managerRemoveOrderFile, managerResolveClaim, managerRetry,
   managerUploadOrderFile,
 } from '@/app/actions/manager';
 import { OrderFilesCard, ReadinessCard } from '@/components/OrderFlow';
@@ -9,8 +9,9 @@ import { OrderView } from '@/components/OrderView';
 import { Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { fmtDateTime, fmtMoney, plusDays, todayKz } from '@/lib/money';
+import { fmtDateTime, fmtMoney, fmtQty, plusDays, todayKz } from '@/lib/money';
 import { loadOrder } from '@/lib/portal/queries';
+import { catalogFor } from '@/lib/portal/catalog';
 
 export default async function ManagerOrderPage({ params, searchParams }: {
   params: Promise<{ number: string }>;
@@ -29,6 +30,11 @@ export default async function ManagerOrderPage({ params, searchParams }: {
   const cur = o.currency;
   const needsPO = data.ready.applies && data.ready.prepay && o.payment_status !== 'paid'
     && data.files.some((f) => f.category === 'payment_order');
+ const iso = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10);
+  const catalog = canDecide ? await catalogFor(sql, user.tenant_id, { id: o.contract_id, price_type_id: (await sql`select price_type_id from contracts where id = ${o.contract_id}`)[0]?.price_type_id ?? null }, iso(o.order_date)) : [];
+  const inOrder = new Set(data.lines.map((l) => l.product_id as string));
+  const addable = catalog.filter((i) => !inOrder.has(i.product_id)).sort((a, b) => Number(b.is_new) - Number(a.is_new) || a.name.localeCompare(b.name));
+  const novelties = addable.filter((i) => i.is_new);
   const poIds = [o.po_manager_by, o.po_accountant_by].filter(Boolean) as string[];
   const names = poIds.length ? await sql`select user_id, full_name from profiles where user_id = any(${poIds}::uuid[])` : [];
   const nameOf = (id: string | null) => names.find((n) => n.user_id === id)?.full_name ?? '';
@@ -43,6 +49,35 @@ export default async function ManagerOrderPage({ params, searchParams }: {
           <button className="btn primary">Повторить отправку в 1С</button>
         </form>
       )}>
+        {canDecide && (
+          <details className="card">
+            <summary><strong>Изменить позиции</strong> <span className="small muted">— добавить новинку или забытую позицию, поправить количество{novelties.length > 0 && ` · новинок не в заказе: ${novelties.length}`}</span></summary>
+            <form action={managerEditLines} className="stack" style={{ gap: 12, marginTop: 12 }}>
+              <input type="hidden" name="number" value={o.number} />
+              <div className="table-wrap"><table className="data">
+                <thead><tr><th>Позиция</th><th className="num">Цена</th><th className="num">Количество (0 — убрать)</th></tr></thead>
+                <tbody>
+                  {data.lines.map((l) => (
+                    <tr key={l.id}><td>{l.name}</td><td className="num">{fmtMoney(String(l.price))}</td>
+                      <td className="num"><input className="qty" name={`qty_${l.product_id}`} inputMode="decimal" defaultValue={fmtQty(String(l.qty)).replace(/\s/g, '')} /> {l.unit}</td></tr>
+                  ))}
+                  {[1, 2, 3].map((i) => (
+                    <tr key={`add${i}`}>
+                      <td><select name={`add_pid_${i}`} defaultValue="" style={{ maxWidth: 420 }}>
+                        <option value="">+ добавить товар…</option>
+                        {addable.map((p) => <option key={p.product_id} value={p.product_id}>{p.is_new ? '★ Новинка · ' : ''}{p.name} — {fmtMoney(p.price)}{p.pack_qty ? ` (${fmtQty(p.pack_qty)} ${p.unit}/кор.)` : ''}</option>)}
+                      </select></td>
+                      <td />
+                      <td className="num"><input className="qty" name={`add_qty_${i}`} inputMode="decimal" placeholder="0" /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table></div>
+              <label className="field">Комментарий для клиента<input name="comment" maxLength={1000} placeholder="Например: добавили новинку на пробу — 2 коробки" /></label>
+              <div><button className="btn">Сохранить изменения</button></div>
+            </form>
+          </details>
+        )}
         {o.receipt_status === 'claim' && (
           <section className="card stack" style={{ gap: 10 }}>
             <h2 style={{ margin: 0 }}>Претензия клиента</h2>

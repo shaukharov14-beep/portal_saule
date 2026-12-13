@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 const UUID = /^[0-9a-f-]{36}$/i;
 const INLINE = new Set(['application/pdf', 'image/jpeg', 'image/png']);
 
-/** Выдача файла: менеджеру — любой файл арендатора, контрагенту — только файлы своих документов и раздела «Файлы». */
+/** Выдача файла: менеджеру — любой файл арендатора, контрагенту — только файлы своих документов, раздела «Файлы» и своих заказов. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await currentUser();
@@ -21,7 +21,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         ? sql`and (exists (select 1 from documents d where d.file_id = f.id and d.deleted = false
                                and d.counterparty_id = ${user.counterparty_id})
                    or exists (select 1 from counterparty_files cf where cf.file_id = f.id and cf.deleted_at is null
-                               and cf.counterparty_id = ${user.counterparty_id}))`
+                               and cf.counterparty_id = ${user.counterparty_id})
+                   or exists (select 1 from order_files ofl join orders o on o.id = ofl.order_id
+                               where ofl.file_id = f.id and ofl.deleted_at is null
+                                 and o.counterparty_id = ${user.counterparty_id}))`
         : sql``}`;
   if (!f) return new Response('Не найдено', { status: 404 });
 

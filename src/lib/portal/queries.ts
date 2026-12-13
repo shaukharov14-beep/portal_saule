@@ -1,4 +1,5 @@
 import type { Sql } from '../db';
+import { listOrderFiles, readiness } from './orderflow';
 
 /** Заказ целиком. Если указан counterpartyId — только заказ этого контрагента. */
 export async function loadOrder(sql: Sql, tenantId: string, number: string, counterpartyId?: string) {
@@ -14,7 +15,8 @@ export async function loadOrder(sql: Sql, tenantId: string, number: string, coun
       ${counterpartyId ? sql`and o.counterparty_id = ${counterpartyId}` : sql``}`;
   if (!order) return null;
   const [lines, history, documents] = await Promise.all([
-    sql`select l.*, p.name, p.sku, p.unit, a.number as agreement_number
+    sql`select l.*, p.name, p.sku, p.unit, p.pack_qty, p.boxes_per_pallet, p.box_volume_m3, p.weight_gross, p.weight_net,
+               a.number as agreement_number
         from order_lines l join products p on p.id = l.product_id
         left join agreements a on a.id = l.agreement_id
         where l.order_id = ${order.id} order by l.line_no`,
@@ -24,7 +26,9 @@ export async function loadOrder(sql: Sql, tenantId: string, number: string, coun
     sql`select id, kind, number, doc_date, amount, currency, status, file_id from documents
         where order_id = ${order.id} and deleted = false order by doc_date nulls last, created_at`,
   ]);
-  return { order, lines, history, documents };
+  const files = await listOrderFiles(sql, order.id);
+  const ready = await readiness(sql, order as never, files as never);
+  return { order, lines, history, documents, files, ready };
 }
 
 export type LoadedOrder = NonNullable<Awaited<ReturnType<typeof loadOrder>>>;

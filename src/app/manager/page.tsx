@@ -9,7 +9,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { kzt, MONTHS_FULL, num, pct, pctSigned, tone, tons } from '@/lib/fmt';
 import { EXCHANGE_ERROR } from '@/lib/labels';
-import { fmtDate, fmtDateTime, fmtMoney, todayKz } from '@/lib/money';
+import { fmtDate, fmtDateTime, fmtMoney, plusDays, todayKz } from '@/lib/money';
 import { coverageData, dashboardData, EXPENSE_KINDS, monthToDate, pipeline, selloutData } from '@/lib/portal/analytics';
 
 // Раскладка — как в прототипе «Дашборд 2.0» (артефакт на данных «ПП КФС 2026»):
@@ -256,7 +256,10 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
                             <input type="hidden" name="back" value="/manager" />
                             <ConfirmButton className="btn small primary" confirmLabel={o.status === 'needs_approval' ? 'Согласовать и подтвердить' : 'Подтвердить'}
                               title={`Подтвердить заказ ${o.number}?`}
-                              message={<>{o.counterparty}, {fmtMoney(String(o.total), o.currency)}.{o.approval_reason ? ` Причина согласования: ${o.approval_reason}.` : ''} 1С создаст счёт при следующем обмене.</>}>
+                              message={<>{o.counterparty}, {fmtMoney(String(o.total), o.currency)}.{o.approval_reason ? ` Причина согласования: ${o.approval_reason}.` : ''} 1С создаст счёт при следующем обмене.
+                                <label className="field" style={{ marginTop: 12 }}>Дата готовности (увидит клиент)
+                                  <input type="date" name="ready_date" required min={todayKz()} defaultValue={plusDays(todayKz(), 2)} />
+                                </label></>}>
                               Подтвердить
                             </ConfirmButton>
                           </form>

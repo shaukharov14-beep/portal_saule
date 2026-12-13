@@ -5,6 +5,7 @@ import { Empty, Flash } from '@/components/ui';
 import { fmtMoney, fmtQty, toCents } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
 import { cartWithPrices } from '@/lib/portal/orders';
+import { boxesLabel, fmtKg, fmtM3, totalsOf } from '@/lib/portal/packaging';
 
 export default async function CartPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -14,6 +15,8 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
   const [bal] = await sql`select debt, overdue from balances where tenant_id = ${user.tenant_id} and contract_id = ${contract.id}`;
   const cur = contract.currency;
   const blocked = lines.some((l) => l.unavailable);
+  const t = totalsOf(lines.flatMap((l) => (l.unavailable ? [] : [{ qty: l.qty, pack: l }])));
+  const pickup = /^(EXW|FCA)\b/i.test(contract.incoterms ?? '');
 
   const warnings: string[] = [];
   if (bal && toCents(String(bal.overdue)) > 0n) warnings.push(`просроченная задолженность ${fmtMoney(String(bal.overdue), cur)}`);
@@ -60,6 +63,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
                           <input className="qty" name="qty" inputMode="decimal" defaultValue={fmtQty(l.qty).replace(/\s/g, '')} aria-label="Количество" />
                           <button className="btn small">OK</button>
                         </form>
+                        {!l.unavailable && boxesLabel(l.qty, l) && <div className="small muted">{boxesLabel(l.qty, l)}</div>}
                       </td>
                       <td className="num">{l.unavailable ? '—' : fmtMoney(l.amount)}</td>
                       <td className="num">
@@ -79,6 +83,12 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
                 </tfoot>
               </table>
             </div>
+            <div className="row small" style={{ gap: 18, padding: '12px 20px', borderTop: '1px solid var(--line)' }}>
+              <span>Вес: <strong>{fmtKg(t.kg)}</strong>{t.noWeight > 0 && <span className="muted"> (без веса: {t.noWeight} поз.)</span>}</span>
+              <span>Объём: <strong>{t.noVolume < lines.length ? fmtM3(t.m3) : '—'}</strong>{t.noVolume > 0 && t.noVolume < lines.length && <span className="muted"> (без объёма: {t.noVolume} поз.)</span>}</span>
+              {t.boxes > 0 && <span>Коробок: <strong>{fmtQty(Math.round(t.boxes * 10) / 10)}</strong></span>}
+              {t.pallets > 0 && <span>Паллет: <strong>≈ {fmtQty(Math.round(t.pallets * 100) / 100)}</strong>{t.noPallet > 0 && <span className="muted"> (без данных: {t.noPallet} поз.)</span>}</span>}
+            </div>
           </div>
 
           <form action={placeOrder} className="card stack" style={{ gap: 14 }}>
@@ -86,6 +96,11 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
             {warnings.length > 0 && (
               <div className="alert warn">Заказ уйдёт менеджеру на согласование: {warnings.join('; ')}.</div>
             )}
+            <fieldset className="row" style={{ border: 0, padding: 0, margin: 0, gap: 18 }}>
+              <legend className="small muted" style={{ marginBottom: 6 }}>Получение</legend>
+              <label className="row small" style={{ gap: 6 }}><input type="radio" name="delivery_method" value="delivery" defaultChecked={!pickup} /> Доставка по условиям договора</label>
+              <label className="row small" style={{ gap: 6 }}><input type="radio" name="delivery_method" value="pickup" defaultChecked={pickup} /> Самовывоз с завода (понадобится доверенность на водителя)</label>
+            </fieldset>
             <label className="field">
               Комментарий к заказу
               <textarea name="comment" maxLength={1000} placeholder="Например: желаемая дата отгрузки, адрес склада" />
@@ -93,7 +108,7 @@ export default async function CartPage({ searchParams }: { searchParams: Promise
             <div className="row">
               <ConfirmButton className="btn primary" disabled={blocked}
                 title="Отправить заказ?"
-                message={<>Сумма заказа {fmtMoney(total, cur)}, позиций: {lines.length}. {warnings.length > 0
+                message={<>Сумма заказа {fmtMoney(total, cur)}, позиций: {lines.length}, вес {fmtKg(t.kg)}. {warnings.length > 0
                   ? 'Заказ уйдёт менеджеру на согласование.'
                   : 'Заказ уйдёт менеджеру на подтверждение.'}</>}
                 confirmLabel="Да, отправить" cancelLabel="Вернуться к корзине">

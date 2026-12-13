@@ -41,7 +41,10 @@ export async function cartWithPrices(sql: Sql, user: User & { counterparty_id: s
  * Отправка заказа. Цены и скидки пересчитываются на дату заказа. Кредитный лимит и просрочка
  * не блокируют заказ: он уходит менеджеру на согласование с причиной.
  */
-export async function submitCart(sql: Sql, user: User & { counterparty_id: string }, contractId: string, comment: string | null) {
+export async function submitCart(
+  sql: Sql, user: User & { counterparty_id: string }, contractId: string, comment: string | null,
+  opts: { basis?: 'manual' | 'budget' | 'stock'; delivery?: 'delivery' | 'pickup' } = {},
+) {
   const { contract, lines, total } = await cartWithPrices(sql, user, contractId);
   if (lines.length === 0) throw new PortalError('Корзина пуста');
   if (lines.some((l) => l.unavailable)) {
@@ -70,9 +73,10 @@ export async function submitCart(sql: Sql, user: User & { counterparty_id: strin
 
     const [order] = await tx`
       insert into orders (tenant_id, counterparty_id, contract_id, currency, order_date, status, total, comment,
-                          approval_reason, created_by)
+                          approval_reason, created_by, basis, delivery_method)
       values (${user.tenant_id}, ${user.counterparty_id}, ${contract.id}, ${contract.currency}, ${todayKz()},
-              ${status}, ${total}, ${comment}, ${reasons.join('. ') || null}, ${user.user_id})
+              ${status}, ${total}, ${comment}, ${reasons.join('. ') || null}, ${user.user_id},
+              ${opts.basis ?? 'manual'}, ${opts.delivery ?? 'delivery'})
       returning id, number`;
 
     let n = 0;
@@ -118,14 +122,17 @@ async function lockForManager(tx: Sql, user: User, number: string) {
 }
 
 /** Подтверждение: заказ уходит в 1С (попадает в orders/pending). */
-export async function confirmOrder(sql: Sql, user: User, number: string, comment: string | null) {
+export async function confirmOrder(sql: Sql, user: User, number: string, comment: string | null, readyDate: string) {
   await sql.begin(async (tx) => {
     const o = await lockForManager(tx as unknown as Sql, user, number);
     if (!['submitted', 'needs_approval'].includes(o.status)) throw new PortalError('Заказ не ожидает подтверждения');
-    await tx`update orders set status = 'confirmed', confirmed_by = ${user.user_id}, confirmed_at = now(), updated_at = now()
+    await tx`update orders set status = 'confirmed', confirmed_by = ${user.user_id}, confirmed_at = now(),
+                               ready_date = ${readyDate}, updated_at = now()
              where id = ${o.id}`;
+    const ready = `Дата готовности: ${readyDate.split('-').reverse().join('.')}`;
+    const base = comment || (o.status === 'needs_approval' ? 'Согласован менеджером' : null);
     await tx`insert into order_status_history (order_id, status, actor, comment)
-             values (${o.id}, 'confirmed', ${actorOf(user)}, ${comment || (o.status === 'needs_approval' ? 'Согласован менеджером' : null)})`;
+             values (${o.id}, 'confirmed', ${actorOf(user)}, ${base ? `${base}. ${ready}` : ready})`;
   });
 }
 

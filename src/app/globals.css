@@ -149,6 +149,7 @@ input, select, textarea {
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 input.qty { width: 84px; text-align: right; }
+select.qty-unit { width: auto; padding-left: 6px; padding-right: 22px; }
 textarea { width: 100%; min-height: 70px; resize: vertical; }
 label.field { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
 .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
@@ -419,4 +420,24 @@ a.todo-link:hover { border-color: var(--warn); }
   .grid2 { grid-template-columns: 1fr; }
   .barlist th { width: 40%; }
   .card-h { padding-left: 14px; padding-right: 14px; }
+}
+
+/* Готовность к отгрузке: список условий */
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.checks li { display: flex; gap: 10px; align-items: flex-start; }
+.checks li > .badge { min-width: 22px; justify-content: center; text-align: center; }
+
+/* Печать спецификации */
+.spec { max-width: 1000px; margin: 24px auto; padding: 0 24px; background: #fff; color: #111; font-size: 13px; }
+.spec h1 { font-size: 20px; margin: 0 0 4px; }
+.spec table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.spec th, .spec td { border: 1px solid #999; padding: 4px 6px; vertical-align: top; }
+.spec th { background: #f2f2f2; font-weight: 600; }
+.spec .num { text-align: right; white-space: nowrap; }
+.spec .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.spec .no-print { margin-bottom: 16px; display: flex; gap: 8px; }
+@media print {
+  .spec .no-print { display: none; }
+  .spec { margin: 0; padding: 0; max-width: none; }
+  @page { margin: 12mm; }
 }

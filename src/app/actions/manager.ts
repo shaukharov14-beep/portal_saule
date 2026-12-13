@@ -5,6 +5,10 @@ import { normalizeEmail, requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
 import { confirmOrder, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
+import {
+  addOrderFile, approvePaymentOrder, parseReadyDate, removeOrderFile, resolveClaim, saveOrderSettings, setReadyDate,
+} from '@/lib/portal/orderflow';
+import { savePackaging } from '@/lib/portal/products';
 import { addCounterpartyFile, removeCounterpartyFile, saveContact } from '@/lib/portal/profile';
 
 async function orderAction(form: FormData, run: (number: string, comment: string) => Promise<void>, ok: string) {
@@ -24,7 +28,45 @@ async function orderAction(form: FormData, run: (number: string, comment: string
 
 export async function managerConfirm(form: FormData) {
   const u = await requireManager();
-  await orderAction(form, (n, c) => confirmOrder(db(), u, n, c || null), 'Заказ подтверждён и встал в очередь на выгрузку в 1С (до 2 минут).');
+  await orderAction(form, (n, c) => confirmOrder(db(), u, n, c || null, parseReadyDate(form.get('ready_date'), true)!),
+    'Заказ подтверждён, клиент видит дату готовности. Заказ встал в очередь на выгрузку в 1С (до 2 минут).');
+}
+
+export async function managerReadyDate(form: FormData) {
+  const u = await requireManager();
+  await orderAction(form, (n) => setReadyDate(db(), u, n, parseReadyDate(form.get('ready_date'), true)!), 'Дата готовности изменена');
+}
+
+export async function managerUploadOrderFile(form: FormData) {
+  const u = await requireManager();
+  await orderAction(form, (n) => addOrderFile(db(), u, n, form), 'Файл приложен к заказу, клиент его видит');
+}
+
+export async function managerRemoveOrderFile(form: FormData) {
+  const u = await requireManager();
+  await orderAction(form, (n) => removeOrderFile(db(), u, n, String(form.get('id') ?? '')), 'Файл удалён');
+}
+
+export async function managerApprovePO(form: FormData) {
+  const u = await requireManager();
+  const as = form.get('as') === 'accountant' ? 'accountant' : 'manager';
+  await orderAction(form, (n) => approvePaymentOrder(db(), u, n, as), 'Согласование записано');
+}
+
+export async function managerResolveClaim(form: FormData) {
+  const u = await requireManager();
+  await orderAction(form, (n, c) => resolveClaim(db(), u, n, c), 'Претензия закрыта, клиент видит решение');
+}
+
+export async function managerOrderSettings(form: FormData) {
+  const u = await requireManager();
+  await runOn('/manager/products', 'Настройка сохранена', () => saveOrderSettings(db(), u, Number(form.get('stock_cover_days'))));
+}
+
+export async function managerPackaging(form: FormData) {
+  const u = await requireManager();
+  const back = String(form.get('back') ?? '/manager/products');
+  await runOn(back.startsWith('/manager/products') ? back : '/manager/products', 'Упаковка сохранена', () => savePackaging(db(), u, form));
 }
 
 export async function managerReject(form: FormData) {

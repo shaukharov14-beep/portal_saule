@@ -4,9 +4,27 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { requireClient } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { toMilli } from '@/lib/money';
+import { todayKz, toMilli } from '@/lib/money';
 import { backWith, CONTRACT_COOKIE, safeBack } from '@/lib/portal/context';
 import { cancelByClient, loadClientContract, PortalError, submitCart } from '@/lib/portal/orders';
+import { addOrderFile, confirmReceipt, getOrderSettings, removeOrderFile } from '@/lib/portal/orderflow';
+import { catalogFor } from '@/lib/portal/catalog';
+import { qtyStr, saveStockReport, suggestByStock } from '@/lib/portal/pick';
+
+/** Как собран заказ (подбор по бюджету / по остаткам) — запоминается до отправки корзины. */
+const BASIS_COOKIE = 'portal_basis';
+
+/** Количество в единицах номенклатуры (тысячные): ввод в коробках/паллетах умножается на вложение. */
+function toBaseMilli(raw: string, unit: string, p: { pack_qty: string | null; boxes_per_pallet: number | null } | undefined): bigint | null {
+  const q = toMilli(raw);
+  if (unit === 'unit' || !unit) return q;
+  if (!p?.pack_qty) return null;
+  const box = toMilli(String(p.pack_qty));
+  if (unit === 'box') return (q * box) / 1000n;
+  if (unit === 'pallet' && p.boxes_per_pallet) return (q * box * BigInt(p.boxes_per_pallet)) / 1000n;
+  return null;
+}
+const milliStr = (m: bigint) => `${m / 1000n}.${(m % 1000n).toString().padStart(3, '0')}`;
 
 export async function chooseContract(form: FormData) {
   const user = await requireClient();
@@ -66,13 +84,31 @@ export async function setCartQtys(form: FormData) {
   }
 
   const wanted = new Map<string, string>();
+  const units = new Map<string, string>();
   for (const [k, v] of form.entries()) {
     if (!k.startsWith('qty_') || typeof v !== 'string' || !UUID_RE.test(k.slice(4))) continue;
     const raw = v.replace(/\s/g, '').replace(',', '.');
     if (!/^\d{1,9}(\.\d{1,3})?$/.test(raw || '0')) redirect(backWith(back, 'err', `Количество «${v.slice(0, 20)}» — должно быть число, например 10 или 2.5`));
     wanted.set(k.slice(4), raw && toMilli(raw) !== 0n ? raw : '');
+    const u = String(form.get(`u_${k.slice(4)}`) ?? 'unit');
+    if (u !== 'unit') units.set(k.slice(4), u);
   }
   if (wanted.size === 0) redirect(back);
+
+  // Ввод в коробках и паллетах переводится в единицы номенклатуры.
+  if (units.size > 0) {
+    const ids = [...units.keys()];
+    const packs = await sql`select id, pack_qty, boxes_per_pallet from products where id = any(${ids}::uuid[]) and tenant_id = ${user.tenant_id}`;
+    const byId = new Map(packs.map((p) => [p.id as string, { pack_qty: p.pack_qty === null ? null : String(p.pack_qty), boxes_per_pallet: p.boxes_per_pallet as number | null }]));
+    for (const [id, u] of units) {
+      const raw = wanted.get(id);
+      if (!raw) continue;
+      const base = toBaseMilli(raw, u, byId.get(id));
+      if (base === null) redirect(backWith(back, 'err', 'Для товара не заполнена упаковка — укажите количество в штуках'));
+      if (base === 0n) wanted.set(id, '');
+      else wanted.set(id, milliStr(base));
+    }
+  }
 
   const ids = [...wanted.keys()];
   const current = await sql`select product_id, qty from cart_items
@@ -100,6 +136,10 @@ export async function setCartQtys(form: FormData) {
         on conflict (user_id, contract_id, product_id) do update set qty = excluded.qty, updated_at = now()`;
     }
   });
+  const basis = String(form.get('basis') ?? '');
+  if (basis === 'budget' || basis === 'stock') {
+    (await cookies()).set(BASIS_COOKIE, basis, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 24 * 3600 });
+  }
   revalidatePath('/', 'layout');
   const parts = [];
   if (upserts.length) parts.push(`в корзине обновлено позиций: ${upserts.length}`);
@@ -118,13 +158,18 @@ export async function clearCart(form: FormData) {
 export async function placeOrder(form: FormData) {
   const user = await requireClient();
   const comment = String(form.get('comment') ?? '').trim().slice(0, 1000) || null;
+  const jar = await cookies();
+  const b = jar.get(BASIS_COOKIE)?.value;
+  const basis = b === 'budget' || b === 'stock' ? b : 'manual';
+  const delivery = form.get('delivery_method') === 'pickup' ? 'pickup' : 'delivery';
   let res;
   try {
-    res = await submitCart(db(), user, String(form.get('contract_id') ?? ''), comment);
+    res = await submitCart(db(), user, String(form.get('contract_id') ?? ''), comment, { basis, delivery });
   } catch (e) {
     if (e instanceof PortalError) redirect(backWith('/cart', 'err', e.message));
     throw e;
   }
+  jar.delete(BASIS_COOKIE);
   revalidatePath('/', 'layout');
   const msg = res.status === 'needs_approval'
     ? 'Заказ отправлен. Он требует согласования менеджера — причина указана ниже.'
@@ -143,4 +188,69 @@ export async function cancelOrder(form: FormData) {
     throw e;
   }
   redirect(backWith(back, 'ok', 'Заказ отменён'));
+}
+
+async function orderStep(form: FormData, run: (number: string) => Promise<void>, ok: string) {
+  const number = String(form.get('number') ?? '');
+  const back = `/orders/${encodeURIComponent(number)}`;
+  try {
+    await run(number);
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/', 'layout');
+  redirect(backWith(back, 'ok', ok));
+}
+
+export async function clientUploadOrderFile(form: FormData) {
+  const user = await requireClient();
+  await orderStep(form, (n) => addOrderFile(db(), user, n, form), 'Файл приложен к заказу, менеджер его видит');
+}
+
+export async function clientRemoveOrderFile(form: FormData) {
+  const user = await requireClient();
+  await orderStep(form, (n) => removeOrderFile(db(), user, n, String(form.get('id') ?? '')), 'Файл удалён');
+}
+
+export async function clientReceipt(form: FormData) {
+  const user = await requireClient();
+  const kind = form.get('kind') === 'claim' ? 'claim' : 'received';
+  const comment = String(form.get('comment') ?? '').slice(0, 1000);
+  await orderStep(form, (n) => confirmReceipt(db(), user, n, kind, comment),
+    kind === 'claim' ? 'Претензия отправлена менеджеру' : 'Спасибо! Заказ завершён');
+}
+
+/** Заказ по остаткам: шаг 1 — клиент ввёл остатки, считаем предложение и сохраняем снимок остатков. */
+export async function stockPick(form: FormData) {
+  const user = await requireClient();
+  const sql = db();
+  const back = '/catalog/pick?mode=stock';
+  const contractId = String(form.get('contract_id') ?? '');
+  let contract;
+  try {
+    contract = await loadClientContract(sql, user, contractId);
+  } catch (e) {
+    redirect(backWith(back, 'err', (e as Error).message));
+  }
+  const inBoxes = form.get('stock_unit') === 'box';
+  const catalog = await catalogFor(sql, user.tenant_id, contract, todayKz());
+  const byId = new Map(catalog.map((i) => [i.product_id, i]));
+  const stock = new Map<string, number>();
+  for (const [k, v] of form.entries()) {
+    if (!k.startsWith('stock_') || typeof v !== 'string' || !UUID_RE.test(k.slice(6))) continue;
+    const raw = v.replace(/\s/g, '').replace(',', '.');
+    if (raw === '') continue;
+    if (!/^\d{1,9}(\.\d{1,3})?$/.test(raw)) redirect(backWith(back, 'err', `Остаток «${v.slice(0, 20)}» — должно быть число`));
+    const item = byId.get(k.slice(6));
+    if (!item) continue;
+    const box = item.pack_qty ? Number(item.pack_qty) : null;
+    stock.set(item.product_id, inBoxes && box ? Number(raw) * box : Number(raw));
+  }
+  if (stock.size === 0) redirect(backWith(back, 'err', 'Введите остаток хотя бы по одной позиции (0 — если товара нет)'));
+  const { stock_cover_days } = await getOrderSettings(sql, user.tenant_id);
+  const lines = await suggestByStock(sql, user.tenant_id, user.counterparty_id, catalog, stock, stock_cover_days);
+  const id = await saveStockReport(sql, user, contract.id, stock_cover_days,
+    lines.map((l) => ({ product_id: l.item.product_id, stock: l.stock, daily: l.daily, qty: Number(qtyStr(l.qty)) })));
+  redirect(`/catalog/pick?mode=stock&report=${id}`);
 }

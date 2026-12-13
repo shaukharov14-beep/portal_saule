@@ -93,3 +93,10 @@ export function fmtMoneyRound(v: string | number | bigint | null | undefined, cu
 }
 
 export const fmtInt = (n: number | null | undefined) => (n === null || n === undefined ? '—' : n.toLocaleString('ru-RU'));
+
+/** Дата YYYY-MM-DD плюс n дней (календарных). */
+export function plusDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}

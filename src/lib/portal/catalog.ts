@@ -33,6 +33,10 @@ export type CatalogItem = {
   group_name: string | null;
   unit: string;
   pack_qty: string | null;
+  boxes_per_pallet: number | null;
+  box_volume_m3: string | null;
+  weight_gross: string | null;
+  weight_net: string | null;
   image_path: string | null;
   base_price: string;      // цена по типу цен договора на дату
   discount_pct: string;    // максимальная действующая скидка (не суммируется)
@@ -60,7 +64,8 @@ export async function catalogFor(
   if (productIds && !only) return [];
 
   const rows = await sql`
-    select p.id as product_id, p.sku, p.name, p.group_guid_1c, p.group_name, p.unit, p.pack_qty, p.image_path,
+    select p.id as product_id, p.sku, p.name, p.group_guid_1c, p.group_name, p.unit, p.pack_qty, p.boxes_per_pallet, p.box_volume_m3,
+           p.weight_gross, p.weight_net, p.image_path,
            pr.price as base_price
     from products p
     join lateral (
@@ -105,6 +110,9 @@ export async function catalogFor(
       ...(r as unknown as CatalogItem),
       base_price: centsToString(base),
       pack_qty: r.pack_qty === null ? null : String(r.pack_qty),
+      box_volume_m3: r.box_volume_m3 === null ? null : String(r.box_volume_m3),
+      weight_gross: r.weight_gross === null ? null : String(r.weight_gross),
+      weight_net: r.weight_net === null ? null : String(r.weight_net),
       discount_pct: best?.pct ?? '0',
       agreement_id: best?.agreement_id ?? null,
       agreement_number: best?.number ?? null,

@@ -3,6 +3,10 @@ import { docLabel, OrderBadge, PaymentBadge } from '@/components/ui';
 import { ORDER_STATUS } from '@/lib/labels';
 import { fmtDate, fmtDateTime, fmtMoney, fmtQty } from '@/lib/money';
 import type { LoadedOrder } from '@/lib/portal/queries';
+import { boxesLabel, fmtKg, fmtM3, totalsOf } from '@/lib/portal/packaging';
+import { receiptLabel } from '@/lib/portal/orderflow';
+
+const BASIS: Record<string, string> = { budget: 'подбор по сумме/тоннажу', stock: 'по остаткам клиента' };
 
 function actorLabel(actor: string, name: string | null, forManager: boolean) {
   if (actor === '1c') return '1С';
@@ -11,9 +15,13 @@ function actorLabel(actor: string, name: string | null, forManager: boolean) {
   return forManager ? (name ?? 'Менеджер') : 'Менеджер КФ «Сауле»';
 }
 
-export function OrderView({ data, forManager = false, actions }: { data: LoadedOrder; forManager?: boolean; actions?: React.ReactNode }) {
+export function OrderView({ data, forManager = false, actions, children }: {
+  data: LoadedOrder; forManager?: boolean; actions?: React.ReactNode; children?: React.ReactNode;
+}) {
   const { order: o, lines, history, documents } = data;
   const cur = o.currency;
+  const t = totalsOf(lines.map((l) => ({ qty: String(l.qty), pack: l as never })));
+  const receipt = receiptLabel(o.receipt_status);
   return (
     <div className="stack">
       <div className="page-head">
@@ -22,10 +30,14 @@ export function OrderView({ data, forManager = false, actions }: { data: LoadedO
           <div className="row">
             <OrderBadge status={o.status} />
             {['invoiced', 'shipped', 'closed'].includes(o.status) && <PaymentBadge status={o.payment_status} />}
+            {receipt && <span className={`badge ${receipt.tone}`}>{receipt.text}</span>}
             <span className="muted small">от {fmtDate(o.order_date)} · договор {o.contract_number}{forManager && <> · {o.counterparty_name}</>}</span>
           </div>
         </div>
-        {actions}
+        <div className="row">
+          <a href={`/spec/${encodeURIComponent(o.number)}`} target="_blank" className="btn">Спецификация заказа</a>
+          {actions}
+        </div>
       </div>
 
       {o.status === 'needs_approval' && o.approval_reason && (
@@ -40,11 +52,16 @@ export function OrderView({ data, forManager = false, actions }: { data: LoadedO
           <h2>Сводка</h2>
           <dl className="dl">
             <dt>Сумма заказа</dt><dd className="nowrap"><strong>{fmtMoney(String(o.total), cur)}</strong></dd>
+            <dt>Вес / объём</dt><dd>{fmtKg(t.kg)}{t.m3 > 0 && ` · ${fmtM3(t.m3)}`}{t.boxes > 0 && ` · ${Math.round(t.boxes * 10) / 10} кор.`}{t.pallets > 0 && t.noPallet === 0 && ` · ≈ ${Math.round(t.pallets * 100) / 100} пал.`}</dd>
+            <dt>Дата готовности</dt><dd>{o.ready_date ? <strong>{fmtDate(o.ready_date)}</strong> : <span className="muted">укажет менеджер при подтверждении</span>}</dd>
+            <dt>Получение</dt><dd>{o.delivery_method === 'pickup' ? 'Самовывоз с завода' : 'Доставка по договору'}</dd>
+            {BASIS[o.basis] && <><dt>Как собран</dt><dd>{BASIS[o.basis]}</dd></>}
             {o.invoice_number && <><dt>Счёт 1С</dt><dd>№ {o.invoice_number} от {fmtDate(o.invoice_date)} на {fmtMoney(String(o.invoice_amount), cur)}</dd></>}
             {o.invoice_number && <><dt>Оплачено</dt><dd>{fmtMoney(String(o.paid_amount), cur)}</dd></>}
             <dt>Оформил</dt><dd>{o.created_by_name ?? '—'}</dd>
             {o.confirmed_at && <><dt>Подтверждён</dt><dd>{fmtDateTime(o.confirmed_at)}{forManager && o.confirmed_by_name && ` · ${o.confirmed_by_name}`}</dd></>}
             {o.comment && <><dt>Комментарий</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{o.comment}</dd></>}
+            {o.receipt_comment && <><dt>Претензия</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{o.receipt_comment}</dd></>}
           </dl>
         </section>
         <section className="card">
@@ -61,6 +78,8 @@ export function OrderView({ data, forManager = false, actions }: { data: LoadedO
         </section>
       </div>
 
+      {children}
+
       <section className="card flush">
         <h2>Позиции</h2>
         <div className="table-wrap">
@@ -73,7 +92,7 @@ export function OrderView({ data, forManager = false, actions }: { data: LoadedO
                 <tr key={l.id}>
                   <td className="muted">{l.line_no}</td>
                   <td>{l.name}<div className="small muted">{l.sku ? `арт. ${l.sku}` : ''}{l.agreement_number && <> · соглашение <Link href={`${forManager ? '/manager' : ''}/agreements/${encodeURIComponent(l.agreement_number)}`}>{l.agreement_number}</Link></>}</div></td>
-                  <td className="num">{fmtQty(String(l.qty))} {l.unit}</td>
+                  <td className="num">{fmtQty(String(l.qty))} {l.unit}{boxesLabel(String(l.qty), l as never) && <div className="small muted">{boxesLabel(String(l.qty), l as never)}</div>}</td>
                   <td className="num hide-sm">{fmtMoney(String(l.base_price))}</td>
                   <td className="num hide-sm">{Number(l.discount_pct) > 0 ? `${fmtQty(String(l.discount_pct))}%` : '—'}</td>
                   <td className="num">{fmtMoney(String(l.price))}</td>

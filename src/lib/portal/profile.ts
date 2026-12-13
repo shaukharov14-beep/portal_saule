@@ -107,3 +107,87 @@ export async function listCounterpartyFiles(sql: Sql, tenantId: string, counterp
     where cf.tenant_id = ${tenantId} and cf.counterparty_id = ${counterpartyId} and cf.deleted_at is null
     order by cf.category = 'contract' desc, cf.doc_date desc nulls last, cf.created_at desc`;
 }
+
+// ───────── Анкета бизнеса клиента (для оценки дистрибьютора и планирования маркетинга) ─────────
+
+export type BizField = {
+  key: string; label: string; hint?: string; wide?: boolean;
+  type: 'int' | 'text' | 'area' | 'choice';
+  options?: [string, string][];
+};
+
+export const BUSINESS_SECTIONS: { title: string; note?: string; fields: BizField[] }[] = [
+  {
+    title: 'Штат',
+    fields: [
+      { key: 'staff_total', label: 'Сотрудников всего', type: 'int' },
+      { key: 'staff_details', label: 'Должности и количество', type: 'area', wide: true, hint: 'Торговые представители — 8\nСупервайзеры — 2\nВодители-экспедиторы — 5' },
+    ],
+  },
+  {
+    title: 'Доставка',
+    fields: [
+      { key: 'vehicles_own', label: 'Машин своих', type: 'int' },
+      { key: 'vehicles_rented', label: 'Машин арендованных', type: 'int' },
+      { key: 'vehicle_branding', label: 'Можно нанести рекламу на будки', type: 'choice', options: [['', '—'], ['yes', 'Да'], ['no', 'Нет'], ['partly', 'На часть машин']] },
+    ],
+  },
+  {
+    title: 'Активная клиентская база',
+    note: 'Количество торговых точек, которые покупают у вас регулярно.',
+    fields: [
+      { key: 'outlets_modern', label: 'Современная розница (сети)', type: 'int' },
+      { key: 'outlets_traditional', label: 'Традиционная розница (магазины у дома)', type: 'int' },
+      { key: 'outlets_wholesale', label: 'Оптовый канал (рынки, базары)', type: 'int' },
+      { key: 'coverage', label: 'Покрытие близлежащих районов', type: 'area', wide: true, hint: 'Какие районы и города обслуживаете' },
+      { key: 'branches', label: 'Филиалы или оперативные склады', type: 'area', wide: true },
+      { key: 'other_supply', label: 'Другой формат обеспечения продукцией', type: 'text', wide: true, hint: 'субдистрибьюторы, ван-селлинг…' },
+    ],
+  },
+  {
+    title: 'Товары в портфеле',
+    fields: [
+      { key: 'portfolio', label: 'Бренды и товарные категории', type: 'area', wide: true, hint: 'Бренд — категория, по строке' },
+    ],
+  },
+  {
+    title: 'Склад',
+    fields: [
+      { key: 'warehouse_ownership', label: 'Склад', type: 'choice', options: [['', '—'], ['own', 'Собственный'], ['rented', 'Арендованный'], ['mixed', 'Свой и арендованный']] },
+      { key: 'warehouse_dry_m2', label: 'Площадь сухого склада, м²', type: 'int' },
+      { key: 'warehouse_cold_m2', label: 'Площадь холодного склада, м²', type: 'int', hint: 'если есть' },
+    ],
+  },
+];
+
+export const BUSINESS_FIELDS = BUSINESS_SECTIONS.flatMap((s) => s.fields);
+
+export async function saveBusinessProfile(sql: Sql, user: Actor, counterpartyId: string, form: FormData) {
+  const out: Record<string, string | number> = {};
+  for (const f of BUSINESS_FIELDS) {
+    const raw = String(form.get(f.key) ?? '').trim();
+    if (!raw) continue;
+    if (f.type === 'int') {
+      const n = raw.replace(/\s/g, '');
+      if (!/^\d{1,7}$/.test(n)) throw new PortalError(`«${f.label}» — целое число`);
+      out[f.key] = Number(n);
+    } else if (f.type === 'choice') {
+      if (!f.options!.some(([v]) => v === raw)) throw new PortalError(`«${f.label}»: выберите из списка`);
+      out[f.key] = raw;
+    } else {
+      out[f.key] = raw.slice(0, f.type === 'area' ? 2000 : 300);
+    }
+  }
+  await sql`
+    insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+    values (${counterpartyId}, ${user.tenant_id}, ${sql.json(out)}, ${user.user_id})
+    on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()`;
+}
+
+/** Значение поля анкеты бизнеса для показа. */
+export function businessValue(f: BizField, v: unknown): string {
+  if (v === undefined || v === null || v === '') return '';
+  if (f.type === 'choice') return f.options!.find(([k]) => k === v)?.[1] ?? String(v);
+  if (f.type === 'int') return Number(v).toLocaleString('ru-RU');
+  return String(v);
+}

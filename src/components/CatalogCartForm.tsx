@@ -46,7 +46,7 @@ export function CatalogCartForm({ action, children }: {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
 
   const recount = useCallback(() => {
-    const inputs = formRef.current?.querySelectorAll<HTMLInputElement>('input[data-initial]') ?? [];
+    const inputs = formRef.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-initial]') ?? [];
     let n = 0;
     inputs.forEach((i) => { if (norm(i.value) !== norm(i.dataset.initial ?? '')) n++; });
     setChanged(n);
@@ -64,19 +64,19 @@ export function CatalogCartForm({ action, children }: {
 
   const onTarget = (e: React.SyntheticEvent) => {
     const el = e.target as HTMLElement;
-    if (el instanceof HTMLInputElement && el.dataset.pid) setActive(el.dataset.pid);
+    if ((el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && el.dataset.pid) setActive(el.dataset.pid);
   };
 
   return (
     <CartCtx.Provider value={{ active, changed, slotRef: setSlot }}>
       <form ref={formRef} action={action} onFocus={onTarget}
-        onInput={(e) => { onTarget(e); recount(); }}>
+        onInput={(e) => { onTarget(e); recount(); }} onChange={(e) => { onTarget(e); recount(); }}>
         {children}
         {changed > 0 && (
           <div className={`cart-float${slotVisible ? ' only-sm' : ''}`} role="region" aria-label="Отправка в корзину">
             <span>Выбрано {changed} {plural(changed)}</span>
             <button type="button" className="btn small" onClick={() => {
-              formRef.current?.querySelectorAll<HTMLInputElement>('input[data-initial]')
+              formRef.current?.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-initial]')
                 .forEach((i) => { i.value = i.dataset.initial ?? ''; });
               recount();
             }}>Отменить</button>
@@ -88,9 +88,10 @@ export function CatalogCartForm({ action, children }: {
   );
 }
 
-/** Ячейка количества в строке каталога. */
-export function QtyCell({ productId, name, initial, inCart }: {
+/** Ячейка количества в строке каталога. Единица ввода — шт, коробка или паллета (если упаковка заполнена). */
+export function QtyCell({ productId, name, initial, inCart, units = [] }: {
   productId: string; name: string; initial: string; inCart: boolean;
+  units?: { value: string; label: string }[];
 }) {
   const { active, changed, slotRef } = useContext(CartCtx);
   const isActive = active === productId && changed > 0;
@@ -99,6 +100,12 @@ export function QtyCell({ productId, name, initial, inCart }: {
       {inCart && <span className="badge ok hide-sm" title="Уже в корзине">в корзине</span>}
       <input className="qty" name={`qty_${productId}`} inputMode="decimal" defaultValue={initial}
         data-pid={productId} data-initial={initial} placeholder="0" aria-label={`Количество: ${name}`} />
+      {units.length > 1 && (
+        <select className="qty-unit" name={`u_${productId}`} defaultValue="unit" data-pid={productId} data-initial="unit"
+          aria-label={`Единица: ${name}`}>
+          {units.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+        </select>
+      )}
       <span className="qty-slot hide-sm" ref={isActive ? slotRef : undefined}>
         {isActive && <SubmitButton changed={changed} />}
       </span>

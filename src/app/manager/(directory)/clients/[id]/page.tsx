@@ -9,7 +9,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
 import { listAgreements } from '@/lib/portal/agreements';
-import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
+import { BUSINESS_SECTIONS, businessValue, COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
 
 export default async function ClientCard({ params, searchParams }: {
   params: Promise<{ id: string }>;
@@ -100,6 +100,25 @@ export default async function ClientCard({ params, searchParams }: {
           <UploadForm action={managerUploadFile} back={back} hidden={{ counterparty_id: id }} />
         </section>
       </div>
+
+      <section className="card">
+        <h2>О бизнесе</h2>
+        {!anketa || Object.keys(anketa.business ?? {}).length === 0 ? <p className="muted">Контрагент ещё не заполнил анкету бизнеса (Профиль → О бизнесе).</p> : (
+          <div className="grid-2">
+            {BUSINESS_SECTIONS.map((s) => (
+              <div key={s.title}>
+                <div className="small muted" style={{ fontWeight: 600, marginBottom: 4 }}>{s.title}</div>
+                <table className="data"><tbody>
+                  {s.fields.map((f) => (
+                    <tr key={f.key}><td className="muted small" style={{ width: '45%' }}>{f.label}</td>
+                      <td style={{ whiteSpace: 'pre-wrap' }}>{businessValue(f, (anketa.business as Record<string, unknown>)[f.key]) || <span className="muted">—</span>}</td></tr>
+                  ))}
+                </tbody></table>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="grid-2">
         <section className="card flush">

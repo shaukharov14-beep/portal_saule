@@ -5,6 +5,7 @@ import { Empty, Flash } from '@/components/ui';
 import { fmtDate, fmtMoney, fmtQty, todayKz } from '@/lib/money';
 import { catalogFor } from '@/lib/portal/catalog';
 import { clientContext } from '@/lib/portal/context';
+import { unitOptions, unitsPer } from '@/lib/portal/packaging';
 
 export default async function CatalogPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -40,10 +41,13 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
             {anyDiscount && ' · со скидками по соглашениям'}
           </p>
         </div>
-        {inCart.size > 0 && <Link href="/cart" className="btn primary">Корзина · {inCart.size}</Link>}
+        <div className="row">
+          <Link href="/catalog/pick" className="btn">Подобрать заказ</Link>
+          {inCart.size > 0 && <Link href="/cart" className="btn primary">Корзина · {inCart.size}</Link>}
+        </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
-      {all.length > 0 && <p className="muted small" style={{ margin: 0 }}>Укажите количество по нужным позициям и нажмите «В корзину» — все отмеченные позиции попадут в корзину разом. Пустое поле или 0 — убрать позицию из корзины.</p>}
+      {all.length > 0 && <p className="muted small" style={{ margin: 0 }}>Укажите количество по нужным позициям — в штуках, коробках или паллетах — и нажмите «В корзину»: все отмеченные позиции попадут в корзину разом. Пустое поле или 0 — убрать позицию из корзины. Не знаете, с чего начать? <Link href="/catalog/pick">Подберите заказ</Link> по сумме, тоннажу или вашим остаткам.</p>}
 
       <form className="row" method="get">
         <input name="q" defaultValue={sp.q} placeholder="Название или артикул" style={{ minWidth: 260 }} />
@@ -87,7 +91,10 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
                           {i.name}
                           <div className="small muted">{i.sku ? `арт. ${i.sku}` : ''}</div>
                         </td>
-                        <td className="hide-sm muted">{i.pack_qty ? `${fmtQty(i.pack_qty)} ${i.unit}/кор.` : '—'}</td>
+                        <td className="hide-sm muted small">
+                          {i.pack_qty ? `${fmtQty(i.pack_qty)} ${i.unit}/кор.` : '—'}
+                          {unitsPer(i, 'pallet') && <div>{i.boxes_per_pallet} кор./пал.</div>}
+                        </td>
                         <td className="num">
                           {i.discount_pct !== '0' && (
                             <div className="small muted"><s>{fmtMoney(i.base_price)}</s> <Link href={`/agreements/${encodeURIComponent(i.agreement_number ?? '')}`} className="badge accent" title={`Соглашение ${i.agreement_number}`}>−{fmtQty(i.discount_pct)}%</Link></div>
@@ -96,7 +103,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
                           <span className="muted small"> / {i.unit}</span>
                         </td>
                         <td className="num">
-                          <QtyCell productId={i.product_id} name={i.name} inCart={!!has}
+                          <QtyCell productId={i.product_id} name={i.name} inCart={!!has} units={unitOptions(i)}
                             initial={has ? fmtQty(has).replace(/\s/g, '') : ''} />
                         </td>
                       </tr>,

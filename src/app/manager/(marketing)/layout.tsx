@@ -5,7 +5,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
   return (
     <div className="stack">
       <NavTabs nested items={[
-        { href: '/manager/agreements', label: 'Соглашения о скидках' },
+        { href: '/manager/agreements', label: 'Соглашения' },
         { href: '/manager/marketing', label: 'Маркетинговые затраты' },
       ]} />
       <div>{children}</div>

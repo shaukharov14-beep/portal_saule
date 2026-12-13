@@ -11,6 +11,10 @@ export default async function ManagerLayout({ children }: { children: React.Reac
     select count(*) filter (where status in ('submitted','needs_approval'))::int as waiting,
            count(*) filter (where exchange_error_code is not null and status = 'confirmed')::int as errors
     from orders where tenant_id = ${user.tenant_id}`;
+  const [mk] = await db()`
+    select (select count(*)::int from agreements where tenant_id = ${user.tenant_id}
+              and status in ('sent', 'counter') and factory_accepted_at is null)
+         + (select count(*)::int from agreement_reports where tenant_id = ${user.tenant_id} and status = 'submitted') as n`;
   return (
     <>
       <header className="topbar">
@@ -19,7 +23,7 @@ export default async function ManagerLayout({ children }: { children: React.Reac
           <NavLinks items={[
             { href: '/manager', label: 'Дашборд' },
             { href: '/manager/sales', label: 'Продажи', count: c.waiting, match: ['/manager/sales', '/manager/orders'] },
-            { href: '/manager/agreements', label: 'Маркетинг', match: ['/manager/agreements', '/manager/marketing'] },
+            { href: '/manager/agreements', label: 'Маркетинг', count: mk.n, match: ['/manager/agreements', '/manager/marketing'] },
             { href: '/manager/finance', label: 'Финансы' },
             { href: '/manager/reports', label: 'Отчёты' },
             { href: '/manager/clients', label: 'Справочники', match: ['/manager/clients', '/manager/team', '/manager/products', '/manager/costs', '/manager/history'] },

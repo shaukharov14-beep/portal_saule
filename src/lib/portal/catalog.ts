@@ -46,6 +46,17 @@ export type CatalogItem = {
 };
 
 type Discount = { pct: string; agreement_id: string; number: string };
+type Special = { price: bigint; agreement_id: string; number: string };
+
+const better = (cur: Discount | undefined, pct: string, a: { id: string; number: string }) =>
+  !cur || toCents(pct) > toCents(cur.pct) ? { pct, agreement_id: a.id, number: a.number } : cur;
+
+/** Скидка в % (до сотых), которой равна спеццена: для показа и для 1С (итоговая цена — сама спеццена). */
+function pctOf(base: bigint, price: bigint): string {
+  if (base <= 0n) return '0';
+  const bp = ((base - price) * 10000n + base / 2n) / base; // сотые доли процента
+  return centsToString(bp < 0n ? 0n : bp > 9999n ? 9999n : bp);
+}
 
 /**
  * Каталог договора на дату: базовая цена — последняя цена типа цен договора с valid_from ≤ даты,
@@ -78,21 +89,28 @@ export async function catalogFor(
     order by p.group_name nulls last, p.name`;
 
   const disc = await sql`
-    select a.id, a.number, a.scope, a.value_pct, ai.product_id, ai.group_guid_1c
+    select a.id, a.number, a.kind, a.scope, a.value_pct, ai.product_id, ai.group_guid_1c, ai.price
     from agreements a
     join agreement_contracts ac on ac.agreement_id = a.id and ac.contract_id = ${contract.id}
     left join agreement_items ai on ai.agreement_id = a.id
-    where a.tenant_id = ${tenantId} and a.status = 'agreed'
+    where a.tenant_id = ${tenantId} and a.status = 'agreed' and a.kind in ('discount', 'special_price')
       and ${date}::date between a.valid_from and a.valid_to
       and (a.cancelled_from is null or ${date}::date < a.cancelled_from)`;
 
-  const better = (cur: Discount | undefined, pct: string, a: { id: string; number: string }) =>
-    !cur || toCents(pct) > toCents(cur.pct) ? { pct, agreement_id: a.id, number: a.number } : cur;
-
+  // Скидки %: по SKU, группе или на всё. Спеццены: цена на конкретный SKU.
   let all: Discount | undefined;
   const bySku = new Map<string, Discount>();
   const byGroup = new Map<string, Discount>();
+  const special = new Map<string, Special[]>();
   for (const d of disc) {
+    if (d.kind === 'special_price') {
+      if (d.product_id && d.price !== null) {
+        const list = special.get(d.product_id) ?? [];
+        list.push({ price: toCents(String(d.price)), agreement_id: d.id, number: d.number });
+        special.set(d.product_id, list);
+      }
+      continue;
+    }
     const pct = String(d.value_pct);
     if (d.scope === 'all') all = better(all, pct, d as never);
     else if (d.product_id) bySku.set(d.product_id, better(bySku.get(d.product_id), pct, d as never));
@@ -106,6 +124,15 @@ export async function catalogFor(
     const g = r.group_guid_1c ? byGroup.get(r.group_guid_1c) : undefined;
     if (g) best = better(best, g.pct, { id: g.agreement_id, number: g.number });
     const base = toCents(String(r.base_price));
+    let price = best ? applyDiscount(base, best.pct) : base;
+    let pick = best ? { pct: best.pct, agreement_id: best.agreement_id, number: best.number } : null;
+    // Максимальная выгода без суммирования: спеццена побеждает, только если она ниже цены со скидкой.
+    for (const sp of special.get(r.product_id) ?? []) {
+      if (sp.price < price) {
+        price = sp.price;
+        pick = { pct: pctOf(base, sp.price), agreement_id: sp.agreement_id, number: sp.number };
+      }
+    }
     return {
       ...(r as unknown as CatalogItem),
       base_price: centsToString(base),
@@ -113,10 +140,10 @@ export async function catalogFor(
       box_volume_m3: r.box_volume_m3 === null ? null : String(r.box_volume_m3),
       weight_gross: r.weight_gross === null ? null : String(r.weight_gross),
       weight_net: r.weight_net === null ? null : String(r.weight_net),
-      discount_pct: best?.pct ?? '0',
-      agreement_id: best?.agreement_id ?? null,
-      agreement_number: best?.number ?? null,
-      price: centsToString(best ? applyDiscount(base, best.pct) : base),
+      discount_pct: pick?.pct ?? '0',
+      agreement_id: pick?.agreement_id ?? null,
+      agreement_number: pick?.number ?? null,
+      price: centsToString(price),
     };
   });
 }

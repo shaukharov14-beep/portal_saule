@@ -1,13 +1,17 @@
 import type { Sql } from '../db';
 import { fmtDate } from '../money';
+import { budgetUse, commitmentProgress, listReports } from './marketing';
 
 /** Фактическое состояние соглашения на дату: действует ли скидка сейчас. */
-export function agreementState(a: { status: string; valid_from: Date | string; valid_to: Date | string; cancelled_from: Date | string | null },
+export function agreementState(a: { status: string; client_accepted_at?: unknown; factory_accepted_at?: unknown; valid_from: Date | string; valid_to: Date | string; cancelled_from: Date | string | null },
   today = new Date().toISOString().slice(0, 10)): { label: string; tone: string } {
   const day = (d: Date | string) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
   if (a.status !== 'agreed') {
     const tone = a.status === 'rejected' || a.status === 'cancelled' ? 'muted' : 'warn';
-    return { label: { draft: 'Черновик', sent: 'На согласовании', counter: 'На согласовании', accepted_one: 'На согласовании', rejected: 'Отклонено', cancelled: 'Отменено' }[a.status] ?? a.status, tone };
+    const waiting = ['sent', 'counter', 'accepted_one'].includes(a.status) && a.client_accepted_at !== undefined
+      ? (!a.client_accepted_at ? ' · ждёт клиента' : !a.factory_accepted_at ? ' · ждёт фабрику' : '') : '';
+    const base = { draft: 'Черновик', sent: 'На согласовании', counter: 'Встречное предложение', accepted_one: 'На согласовании', rejected: 'Отклонено', cancelled: 'Отменено' }[a.status] ?? a.status;
+    return { label: base + waiting, tone };
   }
   if (a.cancelled_from && today >= day(a.cancelled_from)) return { label: `Отменено с ${fmtDate(a.cancelled_from)}`, tone: 'muted' };
   if (today < day(a.valid_from)) return { label: 'Начнёт действовать', tone: 'info' };
@@ -18,7 +22,8 @@ export function agreementState(a: { status: string; valid_from: Date | string; v
 /** Соглашения с кратким описанием охвата. Если указан counterpartyId — только этого контрагента. */
 export async function listAgreements(sql: Sql, tenantId: string, counterpartyId?: string) {
   return sql`
-    select a.id, a.number, a.scope, a.value_pct, a.valid_from, a.valid_to, a.status, a.initiator,
+    select a.id, a.number, a.kind, a.title, a.budget_kzt, a.client_accepted_at, a.factory_accepted_at,
+           a.scope, a.value_pct, a.valid_from, a.valid_to, a.status, a.initiator,
            a.cancelled_from, a.created_at, cp.id as cp_id, cp.name as counterparty_name,
            (select string_agg(c.number || ' · ' || c.currency, ', ' order by c.number)
               from agreement_contracts ac join contracts c on c.id = ac.contract_id
@@ -48,7 +53,7 @@ export async function loadAgreement(sql: Sql, tenantId: string, number: string, 
       ${counterpartyId ? sql`and a.counterparty_id = ${counterpartyId}` : sql``}`;
   if (!a) return null;
   const [items, contracts, messages, orders] = await Promise.all([
-    sql`select ai.id, p.name, p.sku, ai.group_guid_1c,
+    sql`select ai.id, ai.product_id, ai.price, p.name, p.sku, ai.group_guid_1c,
                g.group_name, g.n as group_size
         from agreement_items ai
         left join products p on p.id = ai.product_id
@@ -66,7 +71,12 @@ export async function loadAgreement(sql: Sql, tenantId: string, number: string, 
         where l.agreement_id = ${a.id} and o.status not in ('draft', 'rejected', 'cancelled')
         group by o.id order by o.order_date desc, o.number desc limit 100`,
   ]);
-  return { agreement: a, items, contracts, messages, orders };
+  const [progress, budget, reports] = await Promise.all([
+    commitmentProgress(sql, a),
+    a.budget_kzt ? budgetUse(sql, a.id, a.budget_kzt) : Promise.resolve(null),
+    listReports(sql, a.id),
+  ]);
+  return { agreement: a, items, contracts, messages, orders, progress, budget, reports };
 }
 
 export type LoadedAgreement = NonNullable<Awaited<ReturnType<typeof loadAgreement>>>;

@@ -219,6 +219,11 @@ export const EXPENSE_KINDS: Record<string, string> = {
   tasting: 'Дегустации',
   event: 'Выставки, мероприятия',
   pos: 'POS-материалы, оборудование',
+  advertising: 'Реклама (компенсация клиенту)',
+  motivation: 'Мотивация сотрудников клиента',
+  loyalty: 'Накопительная система для точек',
+  promo_price: 'Акционные цены в накладной',
+  sampling: 'Семплинг',
   other: 'Прочее',
 };
 

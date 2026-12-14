@@ -3,12 +3,13 @@
 -- канал можно связать с типом цен 1С, тогда портал показывает расхождение расчёта с 1С.
 -- Выполнять после 0009_distributor_scoring.sql.
 
+-- Можно выполнять повторно: существующие таблицы и каналы не трогаются.
 -- В Supabase SQL Editor таблицы иногда не находятся без схемы — задаём её явно.
 set search_path = public;
 
 -- Позиция ассортимента в прайс-листе. С товаром 1С связывается по названию (product_id может быть пустым,
 -- пока товара нет в справочнике 1С или название отличается).
-create table price_items (
+create table if not exists price_items (
   id          uuid primary key default gen_random_uuid(),
   tenant_id   uuid not null references tenants(id),
   name        text not null,
@@ -22,7 +23,7 @@ create table price_items (
 );
 
 -- Базовая цена завода (₸ без скидок, за единицу) с датой начала действия: история сохраняется.
-create table base_prices (
+create table if not exists base_prices (
   item_id     uuid not null references price_items(id) on delete cascade,
   valid_from  date not null,
   price       numeric(15,2) not null check (price >= 0),
@@ -36,7 +37,7 @@ create table base_prices (
 --         {"name": "Коммерческие условия сети", "pct": 15, "kind": "share", "invoice": true}]
 --         — закладывается в цену: % от цены канала; invoice = скидка прямо в накладной.
 -- Цена в накладной = цена канала × (1 − Σ закладываемых % с invoice).
-create table price_channels (
+create table if not exists price_channels (
   id             uuid primary key default gen_random_uuid(),
   tenant_id      uuid not null references tenants(id),
   code           text not null,
@@ -52,7 +53,7 @@ create table price_channels (
 );
 
 -- Журнал изменений цен и каналов: основа для уведомлений партнёров.
-create table pricing_log (
+create table if not exists pricing_log (
   id          bigserial primary key,
   tenant_id   uuid not null references tenants(id),
   kind        text not null check (kind in ('base_price', 'import', 'channel', 'item')),
@@ -63,7 +64,7 @@ create table pricing_log (
   actor       uuid references profiles(user_id),
   created_at  timestamptz not null default now()
 );
-create index pricing_log_recent on pricing_log (tenant_id, created_at desc);
+create index if not exists pricing_log_recent on pricing_log (tenant_id, created_at desc);
 
 alter table price_items enable row level security;
 alter table base_prices enable row level security;

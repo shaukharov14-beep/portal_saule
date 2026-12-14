@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
 import { cancelDraft, createDraft, markOriginal, saveClientSeal, saveFactory, saveTemplate, signDraft } from '@/lib/portal/contracts';
 import { PortalError } from '@/lib/portal/orders';
+import { saveFactoryDocs } from '@/lib/portal/shipdocs';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
@@ -24,6 +25,7 @@ export async function contractSettings(form: FormData) {
   const u = await requireManager();
   const back = '/manager/contracts/settings';
   if (form.get('section') === 'template') await run(back, () => saveTemplate(db(), u, form), 'Шаблон договора сохранён. Уже составленные договоры не меняются');
+  else if (form.get('section') === 'docs') await run(back, () => saveFactoryDocs(db(), u, form), 'Реквизиты для отгрузочных документов сохранены');
   else await run(back, () => saveFactory(db(), u, form), 'Реквизиты фабрики сохранены');
 }
 

@@ -6,12 +6,14 @@ import {
 } from '@/app/actions/manager';
 import { OrderFilesCard, ReadinessCard } from '@/components/OrderFlow';
 import { OrderView } from '@/components/OrderView';
+import { ShipDocsCard } from '@/components/ShipDocsCard';
 import { Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDateTime, fmtMoney, fmtQty, plusDays, todayKz } from '@/lib/money';
 import { loadOrder } from '@/lib/portal/queries';
 import { catalogFor } from '@/lib/portal/catalog';
+import { loadShipDocs } from '@/lib/portal/shipdocs';
 
 export default async function ManagerOrderPage({ params, searchParams }: {
   params: Promise<{ number: string }>;
@@ -35,6 +37,7 @@ export default async function ManagerOrderPage({ params, searchParams }: {
   const inOrder = new Set(data.lines.map((l) => l.product_id as string));
   const addable = catalog.filter((i) => !inOrder.has(i.product_id)).sort((a, b) => Number(b.is_new) - Number(a.is_new) || a.name.localeCompare(b.name));
   const novelties = addable.filter((i) => i.is_new);
+  const ship = ['draft', 'rejected', 'cancelled'].includes(o.status) ? null : await loadShipDocs(sql, user.tenant_id, o.number);
   const poIds = [o.po_manager_by, o.po_accountant_by].filter(Boolean) as string[];
   const names = poIds.length ? await sql`select user_id, full_name from profiles where user_id = any(${poIds}::uuid[])` : [];
   const nameOf = (id: string | null) => names.find((n) => n.user_id === id)?.full_name ?? '';
@@ -116,6 +119,7 @@ export default async function ManagerOrderPage({ params, searchParams }: {
           <OrderFilesCard files={data.files} number={o.number} selfId={user.user_id} isManager
             upload={managerUploadOrderFile} remove={managerRemoveOrderFile} />
         </div>
+        {ship && <ShipDocsCard s={ship} />}
       </OrderView>
 
       <div className="grid-2">

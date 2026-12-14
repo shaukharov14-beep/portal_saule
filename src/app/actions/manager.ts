@@ -9,6 +9,7 @@ import {
   addOrderFile, approvePaymentOrder, parseReadyDate, removeOrderFile, resolveClaim, saveOrderSettings, setReadyDate,
 } from '@/lib/portal/orderflow';
 import { savePackaging } from '@/lib/portal/products';
+import { saveShipDocs } from '@/lib/portal/shipdocs';
 import { addCounterpartyFile, removeCounterpartyFile, saveContact } from '@/lib/portal/profile';
 
 async function orderAction(form: FormData, run: (number: string, comment: string) => Promise<void>, ok: string) {
@@ -66,6 +67,12 @@ export async function managerUploadOrderFile(form: FormData) {
 export async function managerRemoveOrderFile(form: FormData) {
   const u = await requireManager();
   await orderAction(form, (n) => removeOrderFile(db(), u, n, String(form.get('id') ?? '')), 'Файл удалён');
+}
+
+/** Данные рейса и номера для отгрузочных документов (инвойс, упаковочный лист, спецификация, CMR, ТТН). */
+export async function managerShipDocs(form: FormData) {
+  const u = await requireManager();
+  await orderAction(form, (n) => saveShipDocs(db(), u, n, form), 'Данные для документов сохранены');
 }
 
 export async function managerApprovePO(form: FormData) {

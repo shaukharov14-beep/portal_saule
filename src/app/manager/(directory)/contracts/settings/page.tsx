@@ -4,6 +4,7 @@ import { Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getFactory, getTemplate, imageDataUri, PLACEHOLDERS } from '@/lib/portal/contracts';
+import { FACTORY_DOC_DEFAULTS, FACTORY_DOC_FIELDS, getFactoryDocs } from '@/lib/portal/shipdocs';
 
 export default async function ContractSettingsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -11,6 +12,7 @@ export default async function ContractSettingsPage({ searchParams }: { searchPar
   const sql = db();
   const t = await getTemplate(sql, user.tenant_id);
   const f = await getFactory(sql, user.tenant_id);
+  const docs = await getFactoryDocs(sql, user.tenant_id);
   const [sign, stamp] = await Promise.all([imageDataUri(sql, user.tenant_id, f?.sign_file_id), imageDataUri(sql, user.tenant_id, f?.stamp_file_id)]);
   return (
     <div className="stack">
@@ -40,6 +42,21 @@ export default async function ContractSettingsPage({ searchParams }: { searchPar
             ))}
           </div>
           <div><button className="btn primary">Сохранить реквизиты</button></div>
+        </form>
+      </section>
+      <section className="card" id="docs">
+        <h2>Реквизиты для отгрузочных документов</h2>
+        <p className="small muted">Инвойс, упаковочный лист, спецификация, CMR и ТТН. Пустое поле — значение из шаблона (показано серым). Банковские реквизиты берутся по валюте договора.</p>
+        <form action={contractSettings} className="stack" style={{ gap: 10 }}>
+          <input type="hidden" name="section" value="docs" />
+          <div className="grid-2">
+            {FACTORY_DOC_FIELDS.map((fl) => fl.rows ? (
+              <label key={fl.key} className="field">{fl.label}<textarea name={fl.key} rows={fl.rows} defaultValue={docs.saved[fl.key] ?? ''} placeholder={FACTORY_DOC_DEFAULTS[fl.key]} /></label>
+            ) : (
+              <label key={fl.key} className="field">{fl.label}<input name={fl.key} defaultValue={docs.saved[fl.key] ?? ''} placeholder={FACTORY_DOC_DEFAULTS[fl.key]} /></label>
+            ))}
+          </div>
+          <div><button className="btn primary">Сохранить реквизиты для документов</button></div>
         </form>
       </section>
       <section className="card">

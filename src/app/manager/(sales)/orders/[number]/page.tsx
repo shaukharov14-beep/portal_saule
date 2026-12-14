@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
   managerApprovePO, managerConfirm, managerEditLines, managerReadyDate, managerReject, managerRemoveOrderFile, managerResolveClaim, managerRetry,
-  managerUploadOrderFile,
 } from '@/app/actions/manager';
 import { OrderFilesCard, ReadinessCard } from '@/components/OrderFlow';
 import { OrderView } from '@/components/OrderView';
@@ -109,12 +108,12 @@ export default async function ManagerOrderPage({ params, searchParams }: {
                     </form>
                   ) : null;
                 })}
-                <span className="small muted">Нужны два разных сотрудника. Платёжное поручение — в «Файлах к заказу».</span>
+                <span className="small muted">Нужны два разных сотрудника. Платёжное поручение клиент прикладывает в «Файлы к заказу».</span>
               </div>
             )} />
           )}
           <OrderFilesCard files={data.files} number={o.number} selfId={user.user_id} isManager
-            upload={managerUploadOrderFile} remove={managerRemoveOrderFile} />
+            remove={managerRemoveOrderFile} />
         </div>
       </OrderView>
 

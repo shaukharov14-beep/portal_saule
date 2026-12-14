@@ -6,7 +6,7 @@ import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
 import { confirmOrder, editOrderLines, PortalError, rejectOrder, retryExchange } from '@/lib/portal/orders';
 import {
-  addOrderFile, approvePaymentOrder, parseReadyDate, removeOrderFile, resolveClaim, saveOrderSettings, setReadyDate,
+  approvePaymentOrder, parseReadyDate, removeOrderFile, resolveClaim, saveOrderSettings, setReadyDate,
 } from '@/lib/portal/orderflow';
 import { savePackaging } from '@/lib/portal/products';
 import { addCounterpartyFile, removeCounterpartyFile, saveContact } from '@/lib/portal/profile';
@@ -56,11 +56,6 @@ export async function managerEditLines(form: FormData) {
 export async function managerReadyDate(form: FormData) {
   const u = await requireManager();
   await orderAction(form, (n) => setReadyDate(db(), u, n, parseReadyDate(form.get('ready_date'), true)!), 'Дата готовности изменена');
-}
-
-export async function managerUploadOrderFile(form: FormData) {
-  const u = await requireManager();
-  await orderAction(form, (n) => addOrderFile(db(), u, n, form), 'Файл приложен к заказу, клиент его видит');
 }
 
 export async function managerRemoveOrderFile(form: FormData) {

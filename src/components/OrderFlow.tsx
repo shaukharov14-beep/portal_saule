@@ -45,13 +45,13 @@ export function OrderFilesCard({ files, number, selfId, isManager, upload, remov
   number: string;
   selfId: string;
   isManager: boolean;
-  upload: (form: FormData) => Promise<void>;
+  upload?: (form: FormData) => Promise<void>;   // нет — только просмотр (фабрика файлы не прикладывает)
   remove: (form: FormData) => Promise<void>;
 }) {
   return (
     <section className="card flush">
       <h2>Файлы к заказу</h2>
-      {files.length === 0 ? <Empty>Файлов нет. Сюда прикладывают доверенность на водителя, платёжное поручение, акт претензии.</Empty> : (
+      {files.length === 0 ? <Empty>{upload ? 'Файлов нет. Сюда прикладывают доверенность на водителя, платёжное поручение, акт претензии.' : 'Клиент ещё ничего не приложил: доверенность на водителя, платёжное поручение, акт претензии появятся здесь.'}</Empty> : (
         <div className="table-wrap"><table className="data"><tbody>
           {files.map((f) => (
             <tr key={f.id}>
@@ -72,11 +72,11 @@ export function OrderFilesCard({ files, number, selfId, isManager, upload, remov
           ))}
         </tbody></table></div>
       )}
-      <form action={upload} className="stack" style={{ gap: 10, padding: 20, borderTop: '1px solid var(--line)' }}>
+      {upload && <form action={upload} className="stack" style={{ gap: 10, padding: 20, borderTop: '1px solid var(--line)' }}>
         <input type="hidden" name="number" value={number} />
         <div className="form-grid">
           <label className="field">Документ
-            <select name="category" defaultValue={isManager ? 'other' : 'payment_order'}>
+            <select name="category" defaultValue="payment_order">
               {Object.entries(ORDER_FILE_CATEGORY).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
           </label>
@@ -86,7 +86,7 @@ export function OrderFilesCard({ files, number, selfId, isManager, upload, remov
           <input name="file" type="file" accept={UPLOAD_ACCEPT} required />
         </label>
         <div><button className="btn">Приложить</button></div>
-      </form>
+      </form>}
     </section>
   );
 }

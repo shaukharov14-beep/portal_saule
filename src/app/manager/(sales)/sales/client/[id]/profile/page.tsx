@@ -1,0 +1,101 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { candidateDelete } from '@/app/actions/candidates';
+import { crmSaveProfile } from '@/app/actions/crm';
+import { ConfirmButton } from '@/components/ConfirmButton';
+import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
+import { BusinessFields, ScoreBreakdown } from '@/components/Scoring';
+import { Flash } from '@/components/ui';
+import { requireManager } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { fmtDateTime } from '@/lib/money';
+import { CITIES, getWeights, ratedList } from '@/lib/portal/scoring';
+import { normName } from '@/lib/tabular';
+
+/** Вкладка «Оценка и анкета» единой карточки: балл по шаблону оценки, анкета 1–9, контакты и заметки 10–11. */
+export default async function CardProfile({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | undefined>>;
+}) {
+  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  const user = await requireManager();
+  const sql = db();
+  const info = await cardInfo(sql, user.tenant_id, id);
+  if (!info) notFound();
+
+  const weights = await getWeights(sql, user.tenant_id);
+  const all = await ratedList(sql, user.tenant_id, weights, true);
+  const me = all.find((r) => r.id === id);
+  const sameCity = me ? all.filter((r) => normName(r.city) === normName(me.city) && r.stage !== 'declined') : [];
+  const [extra] = await sql`
+    select a.contacts, a.notes, p.updated_at, u.full_name as updated_by_name
+    from counterparties cp
+    left join crm_accounts a on a.counterparty_id = cp.id
+    left join counterparty_profiles p on p.counterparty_id = cp.id
+    left join profiles u on u.user_id = p.updated_by
+    where cp.id = ${id}`;
+  const cities = [...new Set([...CITIES, ...all.map((r) => r.city).filter((c) => c !== 'Город не указан')])];
+  const editableName = info.source === 'portal' && !info.guid_1c;
+
+  return (
+    <div className="stack">
+      <CounterpartyHeader sql={sql} tenantId={user.tenant_id} info={info} />
+      <Flash ok={sp.ok} error={sp.err} />
+
+      <section className="card">
+        <h2>Оценка дистрибьютора</h2>
+        <ScoreBreakdown score={me?.score ?? null} weights={weights} rank={me?.rank} rankOf={sameCity.length} />
+        {me && sameCity.length > 1 && (
+          <p className="small" style={{ marginBottom: 0 }}>
+            <Link href={`/manager/sales/candidates?city=${encodeURIComponent(me.city)}&clients=1`}>Сравнить со всеми в городе {me.city} →</Link>
+          </p>
+        )}
+      </section>
+
+      <form action={crmSaveProfile} className="stack">
+        <input type="hidden" name="counterparty_id" value={id} />
+        <section className="card stack" style={{ gap: 12 }}>
+          <h2 style={{ margin: 0 }}>Общая информация</h2>
+          <div className="form-grid">
+            <label className="field">Название дистрибьютора
+              <input name="name" defaultValue={info.name} disabled={!editableName} maxLength={200} />
+            </label>
+            <label className="field">Город (территория)
+              <input name="territory" defaultValue={info.territory ?? ''} list="cities" maxLength={200} />
+              <datalist id="cities">{cities.map((x) => <option key={x} value={x} />)}</datalist>
+            </label>
+          </div>
+          {!editableName && <p className="small muted" style={{ margin: 0 }}>Название клиента ведёт 1С.</p>}
+          {info.is_client && <p className="small muted" style={{ margin: 0 }}>Анкету «О бизнесе» клиент заполняет сам в профиле портала; правки менеджера видны клиенту.</p>}
+        </section>
+
+        <BusinessFields business={info.business} />
+
+        <section className="card stack" style={{ gap: 12 }}>
+          <h2 style={{ margin: 0 }}>10–11. Контакты и заметки</h2>
+          <div className="form-grid">
+            <label className="field" style={{ gridColumn: '1 / -1' }}>Контакты компании: ЛПР, телефон, адрес, сайт
+              <textarea name="contacts" defaultValue={extra?.contacts ?? ''} maxLength={1000} placeholder="Серик 8 707 370 0478" />
+            </label>
+            <label className="field" style={{ gridColumn: '1 / -1' }}>Комментарии и условия работы
+              <textarea name="notes" defaultValue={extra?.notes ?? ''} maxLength={3000} rows={4} placeholder="АКБ 1200, ОКБ 7000, ждём результаты мониторинга" />
+            </label>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>Видят только сотрудники фабрики.</p>
+        </section>
+
+        <div className="row">
+          <button className="btn primary">Сохранить и пересчитать</button>
+          {extra?.updated_at && <span className="small muted">Анкета изменена {fmtDateTime(extra.updated_at)}{extra.updated_by_name && ` · ${extra.updated_by_name}`}</span>}
+        </div>
+      </form>
+
+      {!info.is_client && info.source === 'portal' && (
+        <form action={candidateDelete}>
+          <input type="hidden" name="id" value={id} />
+          <ConfirmButton className="btn small" tone="danger" title="Удалить кандидата?" message={`«${info.name}» пропадёт из воронки и рейтинга. Если просто не договорились — лучше этап «Отказ».`} confirmLabel="Удалить">Удалить кандидата</ConfirmButton>
+        </form>
+      )}
+    </div>
+  );
+}

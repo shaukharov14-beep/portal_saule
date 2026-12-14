@@ -9,7 +9,8 @@ export default async function ManagerLayout({ children }: { children: React.Reac
   const user = await requireManager();
   const [c] = await db()`
     select count(*) filter (where status in ('submitted','needs_approval'))::int as waiting,
-           count(*) filter (where exchange_error_code is not null and status = 'confirmed')::int as errors
+           count(*) filter (where exchange_error_code is not null and status = 'confirmed')::int
+           + (select count(*)::int from counterparties where tenant_id = ${user.tenant_id} and onec_error is not null and guid_1c is null and not deleted) as errors
     from orders where tenant_id = ${user.tenant_id}`;
   const [mk] = await db()`
     select (select count(*)::int from agreements where tenant_id = ${user.tenant_id}

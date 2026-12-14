@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { onecRetryCounterparty } from '@/app/actions/crm';
 import { Empty } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -14,6 +15,10 @@ export default async function ExchangePage({ searchParams }: { searchParams: Pro
     from orders o join counterparties cp on cp.id = o.counterparty_id
     where o.tenant_id = ${user.tenant_id} and o.status = 'confirmed' and o.exchange_error_code is not null
     order by o.updated_at desc`;
+  const newClients = await sql`
+    select id, name, client_since, onec_error from counterparties
+    where tenant_id = ${user.tenant_id} and guid_1c is null and client_since is not null and not deleted
+    order by client_since`;
   const log = await sql`
     select created_at, direction, endpoint, object_guid, result, error_code, message from exchange_log
     where tenant_id = ${user.tenant_id} ${onlyErrors ? sql`and result = 'error'` : sql``}
@@ -41,6 +46,31 @@ export default async function ExchangePage({ searchParams }: { searchParams: Pro
                   <td><Link href={`/manager/orders/${o.number}`}>{o.number}</Link><div className="small muted">{o.counterparty}</div></td>
                   <td><span className="badge bad">{o.exchange_error_code}</span> {o.exchange_error_message}<div className="small muted">попыток: {o.exchange_attempts}. Исправьте причину в 1С или на портале и нажмите «Повторить» в заказе.</div></td>
                   <td className="hide-sm small muted nowrap">{fmtDateTime(o.updated_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+      </section>
+
+      <section className="card flush">
+        <h2>Новые клиенты портала → 1С</h2>
+        {newClients.length === 0 ? <Empty>Все клиенты уже есть в 1С.</Empty> : (
+          <div className="table-wrap"><table className="data">
+            <thead><tr><th>Клиент</th><th>Состояние</th><th className="hide-sm">Клиент с</th></tr></thead>
+            <tbody>
+              {newClients.map((c) => (
+                <tr key={c.id}>
+                  <td><Link href={`/manager/sales/client/${c.id}/documents`}>{c.name}</Link></td>
+                  <td>{c.onec_error ? (
+                    <form action={onecRetryCounterparty} className="row" style={{ gap: 8 }}>
+                      <span className="badge bad">ошибка</span> {c.onec_error}
+                      <input type="hidden" name="counterparty_id" value={c.id} />
+                      <input type="hidden" name="back" value="exchange" />
+                      <button className="btn small">Повторить</button>
+                    </form>
+                  ) : <span className="badge warn">ждёт обмена: 1С создаст контрагента и договор</span>}</td>
+                  <td className="hide-sm small muted nowrap">{fmtDateTime(c.client_since)}</td>
                 </tr>
               ))}
             </tbody>

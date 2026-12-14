@@ -64,7 +64,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
             <tbody>
               {balances.map((b) => (
                 <tr key={`${b.counterparty_id}-${b.number}`}>
-                  <td><Link href={`/manager/clients/${b.counterparty_id}`}>{b.counterparty}</Link></td>
+                  <td><Link href={`/manager/sales/client/${b.counterparty_id}/documents`}>{b.counterparty}</Link></td>
                   <td>{b.number}<div className="small muted">{b.currency}{b.payment_delay_days ? ` · отсрочка ${b.payment_delay_days} дн.` : ''}</div></td>
                   <td className="num">{fmtMoney(String(b.debt), b.currency)}</td>
                   <td className="num" style={toCents(b.overdue) > 0n ? { color: 'var(--bad)', fontWeight: 600 } : undefined}>{fmtMoney(String(b.overdue), b.currency)}</td>
@@ -88,7 +88,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
               {payments.map((p, i) => (
                 <tr key={i}>
                   <td className="nowrap">{fmtDate(p.pay_date)}</td>
-                  <td><Link href={`/manager/clients/${p.counterparty_id}`}>{p.counterparty}</Link><div className="small muted">договор {p.contract}</div></td>
+                  <td><Link href={`/manager/sales/client/${p.counterparty_id}/documents`}>{p.counterparty}</Link><div className="small muted">договор {p.contract}</div></td>
                   <td className="num">{fmtMoney(String(p.amount), p.currency)}</td>
                   <td className="hide-sm small muted">{p.purpose}</td>
                 </tr>

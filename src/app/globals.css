@@ -253,7 +253,7 @@ a.tile-link:hover { text-decoration: none; border-color: var(--accent); }
 table.data.crm th a { color: inherit; }
 table.data tr.current td { background: var(--accent-soft); }
 
-.board { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(210px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
 .board[aria-busy="true"] { cursor: progress; }
 .board-col { min-width: 0; background: #efece5; border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 160px; border: 2px dashed transparent; }
 .board-col.over { border-color: var(--accent); background: var(--accent-soft); }
@@ -487,3 +487,6 @@ table.data td.channel-name { min-width: 340px; }
 .calc-lines td.num { padding-left: 12px; }
 .calc-lines tr.muted td { color: var(--ink-3); font-size: 13px; }
 .calc-lines tr.total td { font-weight: 600; border-top: 1px solid var(--line); padding-top: 6px; }
+
+.board-col.cand { background: #f3f1ec; border-style: dashed; border-color: #ddd8cd; }
+.board-col.cand.over { border-color: var(--accent); }

@@ -17,7 +17,7 @@ export function ContractsTable({ rows, showClient }: { rows: Row[]; showClient?:
           return (
             <tr key={r.number}>
               <td><Link href={`/contract/${encodeURIComponent(r.number)}`}>{r.number}</Link><div className="small muted">{r.title}</div></td>
-              {showClient && <td><Link href={`/manager/clients/${r.counterparty_id}`}>{r.counterparty_name}</Link></td>}
+              {showClient && <td><Link href={`/manager/sales/client/${r.counterparty_id}/documents`}>{r.counterparty_name}</Link></td>}
               <td><span className={`badge ${st.tone === 'muted' ? '' : st.tone}`}>{st.label}</span></td>
               <td className="hide-sm nowrap">{fmtDate(r.created_at)}</td>
               <td className="hide-sm nowrap">{r.factory_signed_at ? fmtDate(r.factory_signed_at) : '—'}</td>

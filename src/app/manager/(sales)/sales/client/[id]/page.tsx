@@ -2,13 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { crmAddActivity, crmSaveAccount, territoryDelete, territorySave } from '@/app/actions/crm';
 import { ConfirmButton } from '@/components/ConfirmButton';
-import { Delta, Signals, StageBadge } from '@/components/Sales';
+import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
+import { Delta, Signals } from '@/components/Sales';
 import { Empty, Flash, OrderBadge } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtInt, fmtMoney, fmtMoneyRound, toCents, todayKz } from '@/lib/money';
 import {
-  ACTIVITY_KINDS, ACTIVITY_LABEL, defaultMonth, monthLabel, parseMonth, salesRows, STAGE_LABEL, STAGES, territoryHistory,
+  ACTIVITY_KINDS, ACTIVITY_LABEL, CANDIDATE_STAGES, CLIENT_STAGES, defaultMonth, monthLabel, parseMonth, salesRows, STAGE_LABEL, territoryHistory,
 } from '@/lib/portal/crm';
 
 export default async function SalesClientCard({ params, searchParams }: {
@@ -21,7 +22,8 @@ export default async function SalesClientCard({ params, searchParams }: {
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const month = parseMonth(sp.m) ?? (await defaultMonth(sql, user.tenant_id));
   const [r] = await salesRows(sql, user.tenant_id, month, id);
-  if (!r) notFound();
+  const info = await cardInfo(sql, user.tenant_id, id);
+  if (!r || !info) notFound();
 
   const [history, activities, orders, managers] = await Promise.all([
     territoryHistory(sql, user.tenant_id, id, month, r.currency),
@@ -40,21 +42,10 @@ export default async function SalesClientCard({ params, searchParams }: {
 
   return (
     <div className="stack">
-      <div className="row"><Link href={`/manager/sales?m=${month.slice(0, 7)}`} className="small">← Клиенты</Link><span className="spacer" />
-        <Link href={`/manager/clients/${id}`} className="small">Договоры, доступ и файлы →</Link></div>
-      <div className="page-head">
-        <div>
-          <h1>{r.name}</h1>
-          <div className="row" style={{ gap: 8 }}>
-            <StageBadge stage={r.stage} />
-            <span className="muted small">{[r.territory, r.country, r.currency, r.owner_name && `ответственный: ${r.owner_name}`].filter(Boolean).join(' · ')}</span>
-          </div>
-        </div>
-        <Signals items={r.signals} limit={5} />
-      </div>
+      <CounterpartyHeader sql={sql} tenantId={user.tenant_id} info={info} aside={<Signals items={r.signals} limit={5} />} />
       <Flash ok={sp.ok} error={sp.err} />
 
-      <div className="tiles">
+      {r.is_client && <div className="tiles">
         <div className="tile">
           <div className="label">АКБ за {monthLabel(month)}</div>
           <div className="value">{fmtInt(r.akb)} <Delta now={r.akb} prev={r.akb_prev} /></div>
@@ -80,16 +71,22 @@ export default async function SalesClientCard({ params, searchParams }: {
           <div className="value" style={{ fontSize: 18 }}>{fmtMoneyRound(r.debt, r.currency)}</div>
           <div className="hint">просрочено: {fmtMoneyRound(r.overdue, r.currency)}</div>
         </div>
-      </div>
+      </div>}
+      {!r.is_client && (
+        <div className="alert info">
+          Кандидат: оценка и анкета — во вкладке «Оценка и анкета». Клиентом он станет, когда фабрика подпишет договор
+          (вкладка «Документы и доступ»: выдать доступ к порталу → составить договор → подписывает клиент, затем фабрика). После этого 1С заберёт его через обмен.
+        </div>
+      )}
 
       <div className="grid-2">
         <section className="card" id="next">
-          <h2>Работа с клиентом</h2>
+          <h2>{r.is_client ? 'Работа с клиентом' : 'Работа с кандидатом'}</h2>
           <form action={crmSaveAccount} className="stack" style={{ gap: 12 }}>
             <input type="hidden" name="counterparty_id" value={id} />
             <div className="form-grid">
               <label className="field">Этап
-                <select name="stage" defaultValue={r.stage}>{STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}</select>
+                <select name="stage" defaultValue={r.stage}>{(r.is_client ? CLIENT_STAGES : [...CANDIDATE_STAGES, 'declined' as const]).map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}</select>
               </label>
               <label className="field">Территория<input name="territory" defaultValue={r.territory ?? ''} placeholder="Алматы и область" /></label>
               <label className="field">Ответственный
@@ -137,6 +134,7 @@ export default async function SalesClientCard({ params, searchParams }: {
         </section>
       </div>
 
+      {r.is_client && <>
       <section className="card flush" id="stats">
         <h2>Территория по месяцам</h2>
         <div className="hbars" role="img" aria-label="АКБ по месяцам">
@@ -215,6 +213,7 @@ export default async function SalesClientCard({ params, searchParams }: {
           </table></div>
         )}
       </section>
+      </>}
     </div>
   );
 }

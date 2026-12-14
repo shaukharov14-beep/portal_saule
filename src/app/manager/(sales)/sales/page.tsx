@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { SalesBoard, type BoardCard } from '@/components/SalesBoard';
 import { Delta, MonthPicker, Signals, StageBadge } from '@/components/Sales';
 import { Empty } from '@/components/ui';
+import { CategoryBadge } from '@/components/Scoring';
+import { getWeights, scoreOf, type Biz } from '@/lib/portal/scoring';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtInt, fmtMoneyRound, toCents, todayKz } from '@/lib/money';
 import {
-  addMonths, defaultMonth, deltaPct, monthLabel, needsAttention, parseMonth, salesRows, STAGE_HINT, STAGE_LABEL, STAGES,
+  addMonths, ALL_STAGES, defaultMonth, deltaPct, isCandidateStage, monthLabel, needsAttention, parseMonth, salesRows, STAGE_HINT, STAGE_LABEL, STAGES,
   type SalesRow,
 } from '@/lib/portal/crm';
 
@@ -37,12 +39,18 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
   const month = parseMonth(sp.m) ?? (await defaultMonth(sql, user.tenant_id));
   const view = sp.view === 'board' ? 'board' : 'table';
   const sortKey = sp.sort && SORTS[sp.sort] ? sp.sort : 'attention';
-  const stage = sp.stage && (STAGES as readonly string[]).includes(sp.stage) ? sp.stage : '';
+  const stage = sp.stage && (ALL_STAGES as readonly string[]).includes(sp.stage) ? sp.stage : '';
   const q = (sp.q ?? '').trim().toLowerCase();
   const attn = sp.attn === '1';
 
-  const all = await salesRows(sql, user.tenant_id, month);
-  const rows = all
+  const funnel = await salesRows(sql, user.tenant_id, month);
+  const weights = await getWeights(sql, user.tenant_id);
+  const bizRows = await sql`select counterparty_id, business from counterparty_profiles where tenant_id = ${user.tenant_id}`;
+  const scoreBy = new Map(bizRows.map((b) => [b.counterparty_id as string, scoreOf(b.business as Biz, weights)]));
+  const all = funnel.filter((r) => r.is_client);   // показатели территорий — только клиенты
+  const candidates = funnel.filter((r) => !r.is_client);
+  const rows = funnel
+    .filter((r) => (stage ? r.stage === stage || view === 'board' : r.stage !== 'declined'))
     .filter((r) => !q || r.name.toLowerCase().includes(q) || (r.territory ?? '').toLowerCase().includes(q))
     .filter((r) => !stage || view === 'board' || r.stage === stage)
     .filter((r) => !attn || needsAttention(r))
@@ -60,8 +68,8 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
   const withOkb = kzt.filter((r) => r.okb && r.akb !== null);
   const coverage = withOkb.length ? Math.round((sum(withOkb, (r) => r.akb) / sum(withOkb, (r) => r.okb)) * 1000) / 10 : null;
   const today = todayKz();
-  const actionsDue = all.filter((r) => r.next_action_date && r.next_action_date <= today).length;
-  const attention = all.filter(needsAttention).length;
+  const actionsDue = funnel.filter((r) => r.stage !== 'declined' && r.next_action_date && r.next_action_date <= today).length;
+  const attention = funnel.filter((r) => r.stage !== 'declined' && needsAttention(r)).length;
   const noData = all.filter((r) => r.akb === null && r.stage !== 'pause').length;
 
   const params = { m: month.slice(0, 7), view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined };
@@ -73,6 +81,9 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
 
   const cards: BoardCard[] = rows.map((r) => ({
     id: r.id, name: r.name, stage: r.stage, territory: r.territory,
+    candidate: !r.is_client,
+    score: scoreBy.get(r.id) ? scoreBy.get(r.id)!.total.toLocaleString('ru-RU', { minimumFractionDigits: 1 }) : null,
+    category: scoreBy.get(r.id)?.category ?? null,
     akb: fmtInt(r.akb), akbDelta: deltaPct(r.akb, r.akb_prev),
     avg: r.avg !== null ? fmtMoneyRound(r.avg, r.currency) : '—',
     coverage: r.coverage,
@@ -85,10 +96,13 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Клиенты</h1>
-          <p className="muted" style={{ margin: 0 }}>Показатели территорий за {monthLabel(month)}: АКБ, покрытие, средняя продажа в точку, следующий шаг по каждому.</p>
+          <h1>Воронка</h1>
+          <p className="muted" style={{ margin: 0 }}>От кандидата до клиента: кандидатов {candidates.filter((r) => r.stage !== 'declined').length}, клиентов {all.length}. Показатели территорий клиентов за {monthLabel(month)}: АКБ, покрытие, средняя продажа в точку; следующий шаг по каждому.</p>
         </div>
-        <MonthPicker month={month} keep={{ view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined }} />
+        <div className="row">
+          <MonthPicker month={month} keep={{ view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined }} />
+          <Link href="/manager/sales/new" className="btn primary">Добавить кандидата</Link>
+        </div>
       </div>
 
       <div className="tiles">
@@ -132,7 +146,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
           {view === 'table' && (
             <select name="stage" defaultValue={stage}>
               <option value="">Все этапы</option>
-              {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
+              {ALL_STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
             </select>
           )}
           <select name="sort" defaultValue={sortKey}>
@@ -142,12 +156,12 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
         </form>
       </div>
 
-      {all.length === 0 ? (
-        <div className="card"><Empty>Контрагентов с договорами пока нет — они придут из 1С.</Empty></div>
+      {funnel.length === 0 ? (
+        <div className="card"><Empty>В воронке пока никого. Добавьте кандидата или загрузите таблицу оценки во вкладке «Рейтинг кандидатов».</Empty></div>
       ) : view === 'board' ? (
         <SalesBoard
           cards={cards}
-          columns={STAGES.map((s) => ({ key: s, label: STAGE_LABEL[s], hint: STAGE_HINT[s] }))}
+          columns={STAGES.map((s) => ({ key: s, label: STAGE_LABEL[s], hint: STAGE_HINT[s], candidate: isCandidateStage(s) }))}
         />
       ) : (
         <div className="card flush">
@@ -170,6 +184,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
                       <Link href={`/manager/sales/client/${r.id}?m=${params.m}`}><strong>{r.name}</strong></Link>
                       <div className="small muted row" style={{ gap: 6 }}>
                         <StageBadge stage={r.stage} />
+                        {!r.is_client && scoreBy.get(r.id) && <><span>балл {scoreBy.get(r.id)!.total.toLocaleString('ru-RU', { minimumFractionDigits: 1 })}</span><CategoryBadge cat={scoreBy.get(r.id)!.category} /></>}
                         {[r.territory, r.currency !== 'KZT' && r.currency, r.owner_name].filter(Boolean).join(' · ')}
                       </div>
                     </td>

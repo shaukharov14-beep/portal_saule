@@ -16,10 +16,25 @@ export const counterpartySchema = z.object({
 export type CounterpartyIn = z.infer<typeof counterpartySchema>;
 
 export async function upsertCounterparty(tx: Tx, tenantId: string, c: CounterpartyIn) {
+  // Клиент, заведённый на портале, мог попасть в 1С без ответа «created» (завели вручную или ответ потерялся):
+  // если GUID ещё не известен, а БИН совпадает ровно с одним клиентом портала без GUID — связываем, а не дублируем.
+  const bin = c.bin?.replace(/\D/g, '') || null;
+  if (bin) {
+    const [known] = await tx`select 1 from counterparties where tenant_id = ${tenantId} and guid_1c = ${c.guid}`;
+    if (!known) {
+      const match = await tx`
+        select cp.id from counterparties cp left join counterparty_profiles p on p.counterparty_id = cp.id
+        where cp.tenant_id = ${tenantId} and cp.guid_1c is null and cp.client_since is not null and not cp.deleted
+          and regexp_replace(coalesce(nullif(p.bin, ''), cp.bin, ''), '\\D', '', 'g') = ${bin}`;
+      if (match.length === 1) {
+        await tx`update counterparties set guid_1c = ${c.guid}, onec_error = null where id = ${match[0].id}`;
+      }
+    }
+  }
   await tx`
-    insert into counterparties (tenant_id, guid_1c, name, bin, country, manager_guid_1c, deleted)
+    insert into counterparties (tenant_id, guid_1c, name, bin, country, manager_guid_1c, deleted, source, client_since)
     values (${tenantId}, ${c.guid}, ${c.name}, ${c.bin ?? null}, ${c.country ?? null},
-            ${c.manager_guid ?? null}, ${c.deleted})
+            ${c.manager_guid ?? null}, ${c.deleted}, '1c', now())
     on conflict (tenant_id, guid_1c) do update set
       name = excluded.name, bin = excluded.bin, country = excluded.country,
       manager_guid_1c = excluded.manager_guid_1c, deleted = excluded.deleted, updated_at = now()`;

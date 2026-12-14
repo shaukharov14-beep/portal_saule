@@ -4,7 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { requireManager } from '@/lib/auth';
 import { db, type Sql } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
-import { ACTIVITY_KINDS, parseMonth, STAGE_LABEL, STAGES, type Stage } from '@/lib/portal/crm';
+import { ACTIVITY_KINDS, ALL_STAGES, isCandidateStage, parseMonth, STAGE_LABEL, type Stage } from '@/lib/portal/crm';
+import { PortalError } from '@/lib/portal/orders';
+import { parseBusiness } from '@/lib/portal/profile';
 import { toCents } from '@/lib/money';
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -19,8 +21,13 @@ async function counterparty(sql: Sql, tenantId: string, id: string) {
 
 /** Смена этапа с записью в журнал. Возвращает false, если этап не изменился. */
 async function changeStage(sql: Sql, tenantId: string, userId: string, id: string, stage: Stage) {
-  const [old] = await sql`select stage from crm_accounts where counterparty_id = ${id}`;
-  const from = old?.stage ?? 'active';
+  const [old] = await sql`
+    select a.stage, cp.client_since is not null as is_client from counterparties cp
+    left join crm_accounts a on a.counterparty_id = cp.id where cp.id = ${id}`;
+  // Граница кандидат/клиент — только подписанный договор, не перетаскивание.
+  if (old.is_client && isCandidateStage(stage)) throw new PortalError('Клиент с подписанным договором не возвращается в кандидаты — используйте «Пауза» или «Риск»');
+  if (!old.is_client && !isCandidateStage(stage)) throw new PortalError('Кандидат станет клиентом, когда фабрика подпишет с ним договор (карточка → Документы и доступ)');
+  const from = old.stage ?? (old.is_client ? 'active' : 'lead');
   await sql`
     insert into crm_accounts (counterparty_id, tenant_id, stage, updated_by)
     values (${id}, ${tenantId}, ${stage}, ${userId})
@@ -36,9 +43,14 @@ async function changeStage(sql: Sql, tenantId: string, userId: string, id: strin
 export async function crmMoveStage(counterpartyId: string, stage: string) {
   const u = await requireManager();
   const sql = db();
-  if (!(STAGES as readonly string[]).includes(stage)) return { ok: false, error: 'Неизвестный этап' };
+  if (!(ALL_STAGES as readonly string[]).includes(stage)) return { ok: false, error: 'Неизвестный этап' };
   if (!(await counterparty(sql, u.tenant_id, counterpartyId))) return { ok: false, error: 'Контрагент не найден' };
-  await changeStage(sql, u.tenant_id, u.user_id, counterpartyId, stage as Stage);
+  try {
+    await changeStage(sql, u.tenant_id, u.user_id, counterpartyId, stage as Stage);
+  } catch (e) {
+    if (e instanceof PortalError) return { ok: false, error: e.message };
+    throw e;
+  }
   revalidatePath('/manager/sales', 'layout');
   return { ok: true };
 }
@@ -51,7 +63,7 @@ export async function crmSaveAccount(form: FormData) {
   if (!(await counterparty(sql, u.tenant_id, id))) redirect('/manager/sales');
   const back = cardPath(id);
   const stage = String(form.get('stage') ?? 'active');
-  if (!(STAGES as readonly string[]).includes(stage)) redirect(backWith(back, 'err', 'Неизвестный этап'));
+  if (!(ALL_STAGES as readonly string[]).includes(stage)) redirect(backWith(back, 'err', 'Неизвестный этап'));
   const ownerId = String(form.get('owner_user_id') ?? '') || null;
   if (ownerId) {
     const [o] = await sql`select 1 from profiles where user_id = ${ownerId} and tenant_id = ${u.tenant_id} and role in ('manager', 'admin')`;
@@ -62,7 +74,12 @@ export async function crmSaveAccount(form: FormData) {
   const nextAction = text(form, 'next_action');
   if (nextDate && !nextAction) redirect(backWith(back, 'err', 'Укажите, что нужно сделать к этой дате'));
 
-  await changeStage(sql, u.tenant_id, u.user_id, id, stage as Stage);
+  try {
+    await changeStage(sql, u.tenant_id, u.user_id, id, stage as Stage);
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
   await sql`
     update crm_accounts set territory = ${text(form, 'territory', 200)}, owner_user_id = ${ownerId},
            next_action = ${nextAction}, next_action_date = ${nextDate || null}, updated_at = now(), updated_by = ${u.user_id}
@@ -148,4 +165,69 @@ export async function territoryDelete(form: FormData) {
   if (month) await sql`delete from territory_stats where counterparty_id = ${id} and month = ${month} and tenant_id = ${u.tenant_id}`;
   revalidatePath('/manager/sales', 'layout');
   redirect(backWith(cardPath(id), 'ok', 'Показатели за месяц удалены'));
+}
+
+/** Новый кандидат: контрагент портала без кода 1С, этап «Новый кандидат». Дальше — анкета и оценка в карточке. */
+export async function crmCreateCandidate(form: FormData) {
+  const u = await requireManager();
+  const sql = db();
+  const back = '/manager/sales/new';
+  const name = text(form, 'name', 200);
+  const city = text(form, 'territory', 200);
+  if (!name) redirect(backWith(back, 'err', 'Укажите название дистрибьютора'));
+  if (!city) redirect(backWith(back, 'err', 'Укажите город'));
+  const [dup] = await sql`
+    select cp.id from counterparties cp left join crm_accounts a on a.counterparty_id = cp.id
+    where cp.tenant_id = ${u.tenant_id} and not cp.deleted and lower(cp.name) = lower(${name}) and lower(coalesce(a.territory, '')) = lower(${city})`;
+  if (dup) redirect(backWith(`/manager/sales/client/${dup.id}`, 'err', `«${name}» в городе ${city} уже есть — открыта его карточка`));
+  const [cp] = await sql`
+    insert into counterparties (tenant_id, name, source) values (${u.tenant_id}, ${name}, 'portal') returning id`;
+  await sql`
+    insert into crm_accounts (counterparty_id, tenant_id, stage, territory, owner_user_id, contacts, notes, updated_by)
+    values (${cp.id}, ${u.tenant_id}, 'lead', ${city}, ${u.user_id}, ${text(form, 'contacts', 1000)}, ${text(form, 'notes', 3000)}, ${u.user_id})`;
+  await sql`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+            values (${u.tenant_id}, ${cp.id}, 'stage', 'Кандидат добавлен', ${u.user_id})`;
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(`/manager/sales/client/${cp.id}/profile`, 'ok', 'Кандидат добавлен — заполните анкету'));
+}
+
+/** Анкета оценки (параметры 1–9), контакты и заметки (10–11). Менеджер правит у кандидата и у клиента. */
+export async function crmSaveProfile(form: FormData) {
+  const u = await requireManager();
+  const sql = db();
+  const id = String(form.get('counterparty_id') ?? '');
+  if (!(await counterparty(sql, u.tenant_id, id))) redirect('/manager/sales');
+  const back = `${cardPath(id)}/profile`;
+  let business;
+  try { business = parseBusiness(form); } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
+  const name = text(form, 'name', 200);
+  const [cp] = await sql`select source, guid_1c, client_since from counterparties where id = ${id}`;
+  // Название клиента из 1С ведёт 1С; у контрагента портала (ещё без кода 1С) — менеджер.
+  if (name && cp.source === 'portal' && !cp.guid_1c) await sql`update counterparties set name = ${name}, updated_at = now() where id = ${id}`;
+  await sql`
+    insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+    values (${id}, ${u.tenant_id}, ${sql.json(business)}, ${u.user_id})
+    on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()`;
+  await sql`
+    insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
+    values (${id}, ${u.tenant_id}, ${cp.client_since ? 'active' : 'lead'}, ${text(form, 'territory', 200)}, ${text(form, 'contacts', 1000)}, ${text(form, 'notes', 3000)}, ${u.user_id})
+    on conflict (counterparty_id) do update set territory = excluded.territory, contacts = excluded.contacts, notes = excluded.notes,
+      updated_at = now(), updated_by = excluded.updated_by`;
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(back, 'ok', 'Анкета сохранена — балл пересчитан'));
+}
+
+/** Повторить передачу нового клиента в 1С после ошибки. */
+export async function onecRetryCounterparty(form: FormData) {
+  const u = await requireManager();
+  const sql = db();
+  const id = String(form.get('counterparty_id') ?? '');
+  const back = String(form.get('back') ?? '') === 'exchange' ? '/manager/exchange' : `/manager/sales/client/${id}/documents`;
+  if (!(await counterparty(sql, u.tenant_id, id))) redirect('/manager/sales');
+  await sql`update counterparties set onec_error = null, updated_at = now() where id = ${id} and guid_1c is null`;
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(back, 'ok', '1С заберёт контрагента при следующем обмене (до 2 минут)'));
 }

@@ -4,7 +4,7 @@
 import type { Sql } from '../db';
 import { normName, readTable, TableError, type Cell } from '../tabular';
 import { PortalError } from './orders';
-import { BUSINESS_FIELDS, parseBusiness } from './profile';
+import { BUSINESS_FIELDS } from './profile';
 
 type Actor = { user_id: string; tenant_id: string };
 export type Biz = Record<string, unknown>;
@@ -145,13 +145,7 @@ export function businessChoiceLabel(key: string, v: unknown): string {
   return f.options.find(([k]) => k === v)?.[1] ?? String(v);
 }
 
-// ───────── Кандидаты ─────────
-
-export const CANDIDATE_STATUSES = ['new', 'talks', 'monitoring', 'declined', 'connected'] as const;
-export const CANDIDATE_STATUS: Record<string, string> = {
-  new: 'Новый', talks: 'Переговоры', monitoring: 'Мониторинг', declined: 'Отказ', connected: 'Подключён',
-};
-export const CANDIDATE_TONE: Record<string, string> = { new: '', talks: 'info', monitoring: 'warn', declined: 'bad', connected: 'ok' };
+// ───────── Кандидаты и клиенты в рейтинге ─────────
 
 /** Города из шаблона — подсказка в поле «Город». */
 export const CITIES = [
@@ -159,96 +153,29 @@ export const CITIES = [
   'Усть-Каменогорск', 'Семей', 'Кокшетау', 'Тараз', 'Кызылорда',
 ];
 
-const text = (form: FormData, key: string, max: number) => String(form.get(key) ?? '').trim().slice(0, max) || null;
-const UUID = /^[0-9a-f-]{36}$/i;
-
-/** Создаёт или обновляет кандидата. Возвращает id. */
-export async function saveCandidate(sql: Sql, user: Actor, form: FormData): Promise<string> {
-  const id = String(form.get('id') ?? '');
-  const city = text(form, 'city', 80);
-  const name = text(form, 'name', 200);
-  if (!city) throw new PortalError('Укажите город');
-  if (!name) throw new PortalError('Укажите название дистрибьютора');
-  const status = String(form.get('status') ?? 'new');
-  if (!(CANDIDATE_STATUSES as readonly string[]).includes(status)) throw new PortalError('Неизвестный статус');
-  const cpRaw = String(form.get('counterparty_id') ?? '');
-  let cpId: string | null = null;
-  if (cpRaw) {
-    if (!UUID.test(cpRaw)) throw new PortalError('Контрагент не найден');
-    const [cp] = await sql`select id from counterparties where id = ${cpRaw} and tenant_id = ${user.tenant_id} and not deleted`;
-    if (!cp) throw new PortalError('Контрагент не найден');
-    cpId = cpRaw;
-  }
-  const business = parseBusiness(form);
-  const contacts = text(form, 'contacts', 1000);
-  const comment = text(form, 'comment', 3000);
-
-  const [dup] = await sql`
-    select id from distributor_candidates
-    where tenant_id = ${user.tenant_id} and lower(city) = lower(${city}) and lower(name) = lower(${name})
-      ${UUID.test(id) ? sql`and id <> ${id}` : sql``}`;
-  if (dup) throw new PortalError(`«${name}» в городе ${city} уже есть в списке`);
-
-  let savedId: string;
-  if (UUID.test(id)) {
-    const rows = await sql`
-      update distributor_candidates set city = ${city}, name = ${name}, status = ${status}, business = ${sql.json(business)},
-        contacts = ${contacts}, comment = ${comment}, counterparty_id = ${cpId}, updated_by = ${user.user_id}, updated_at = now()
-      where id = ${id} and tenant_id = ${user.tenant_id} returning id`;
-    if (!rows.length) throw new PortalError('Кандидат не найден');
-    savedId = id;
-  } else {
-    const [row] = await sql`
-      insert into distributor_candidates (tenant_id, city, name, status, business, contacts, comment, counterparty_id, created_by, updated_by)
-      values (${user.tenant_id}, ${city}, ${name}, ${status}, ${sql.json(business)}, ${contacts}, ${comment}, ${cpId}, ${user.user_id}, ${user.user_id})
-      returning id`;
-    savedId = row.id;
-  }
-  // Подключённый кандидат: если клиент ещё не заполнил анкету «О бизнесе», переносим ответы туда.
-  if (cpId && status === 'connected' && Object.keys(business).length) {
-    await sql`
-      insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
-      values (${cpId}, ${user.tenant_id}, ${sql.json(business)}, ${user.user_id})
-      on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()
-      where counterparty_profiles.business = '{}'::jsonb`;
-  }
-  return savedId;
-}
-
-export async function deleteCandidate(sql: Sql, user: Actor, id: string) {
-  if (!UUID.test(id)) throw new PortalError('Кандидат не найден');
-  const rows = await sql`delete from distributor_candidates where id = ${id} and tenant_id = ${user.tenant_id} returning id`;
-  if (!rows.length) throw new PortalError('Кандидат не найден');
-}
-
 export type Rated = {
-  id: string; kind: 'candidate' | 'client'; city: string; name: string; status: string | null;
-  business: Biz; contacts: string | null; comment: string | null; counterparty_id: string | null;
-  score: Score | null; rank: number | null; updated_at: string;
+  id: string; kind: 'candidate' | 'client'; city: string; name: string; stage: string;
+  business: Biz; contacts: string | null; notes: string | null;
+  score: Score | null; rank: number | null;
 };
 
-/** Кандидаты (и по желанию действующие клиенты с заполненной анкетой) с баллом и рангом в своём городе. */
+/** Кандидаты (контрагенты портала до подписания договора) и, по желанию, клиенты с заполненной анкетой:
+ *  балл и ранг в своём городе (город = территория в CRM). */
 export async function ratedList(sql: Sql, tenantId: string, w: Weights, withClients: boolean): Promise<Rated[]> {
-  const cands = await sql`
-    select id, city, name, status, business, contacts, comment, counterparty_id, updated_at
-    from distributor_candidates where tenant_id = ${tenantId}`;
-  const clients = withClients ? await sql`
-    select c.id, coalesce(nullif(trim(a.territory), ''), 'Город не указан') as city, c.name, p.business, p.updated_at
-    from counterparties c
-    join counterparty_profiles p on p.counterparty_id = c.id and p.business <> '{}'::jsonb
-    left join crm_accounts a on a.counterparty_id = c.id
-    where c.tenant_id = ${tenantId} and not c.deleted
-      and not exists (select 1 from distributor_candidates d where d.counterparty_id = c.id and d.tenant_id = ${tenantId})` : [];
-  const rows: Rated[] = [
-    ...cands.map((r) => ({
-      id: r.id, kind: 'candidate' as const, city: r.city, name: r.name, status: r.status, business: r.business as Biz,
-      contacts: r.contacts, comment: r.comment, counterparty_id: r.counterparty_id, score: null, rank: null, updated_at: r.updated_at,
-    })),
-    ...clients.map((r) => ({
-      id: r.id, kind: 'client' as const, city: r.city, name: r.name, status: null, business: r.business as Biz,
-      contacts: null, comment: null, counterparty_id: r.id, score: null, rank: null, updated_at: r.updated_at,
-    })),
-  ];
+  const raw = await sql`
+    select cp.id, cp.name, cp.client_since is not null as is_client,
+           coalesce(nullif(trim(a.territory), ''), 'Город не указан') as city,
+           coalesce(a.stage, case when cp.client_since is null then 'lead' else 'active' end) as stage,
+           coalesce(p.business, '{}'::jsonb) as business, a.contacts, a.notes
+    from counterparties cp
+    left join crm_accounts a on a.counterparty_id = cp.id
+    left join counterparty_profiles p on p.counterparty_id = cp.id
+    where cp.tenant_id = ${tenantId} and not cp.deleted
+      and (cp.client_since is null ${withClients ? sql`or p.business <> '{}'::jsonb` : sql``})`;
+  const rows: Rated[] = raw.map((r) => ({
+    id: r.id, kind: r.is_client ? 'client' : 'candidate', city: r.city, name: r.name, stage: r.stage,
+    business: r.business as Biz, contacts: r.contacts, notes: r.notes, score: null, rank: null,
+  }));
   for (const r of rows) r.score = scoreOf(r.business, w);
   const byCity = new Map<string, Rated[]>();
   for (const r of rows) {
@@ -256,8 +183,9 @@ export async function ratedList(sql: Sql, tenantId: string, w: Weights, withClie
     byCity.set(k, [...(byCity.get(k) ?? []), r]);
   }
   for (const group of byCity.values()) {
-    const scores = group.map((r) => r.score?.total ?? null);
-    for (const r of group) r.rank = rankIn(r.score?.total ?? null, scores);
+    // Отказавшие кандидаты остаются в списке, но в ранге не участвуют.
+    const scores = group.map((r) => (r.stage === 'declined' ? null : r.score?.total ?? null));
+    for (const r of group) r.rank = r.stage === 'declined' ? null : rankIn(r.score?.total ?? null, scores);
   }
   return rows;
 }
@@ -327,7 +255,8 @@ const DELIVERY_BY_LABEL: Record<string, string> = {
 export type CandidateImport = { created: number; updated: number; skipped: string[] };
 
 /** Лист «Оценка дистрибьюторов»: строка заголовков с колонками «Город» и «Название дистрибьютора», ниже — кандидаты.
- *  Пустые строки-заготовки (без названия) пропускаются. Совпадение «город + название» — обновление. */
+ *  Каждый кандидат — контрагент портала (без кода 1С) на этапе «Новый кандидат», город — его территория.
+ *  Пустые строки-заготовки (без названия) пропускаются. Совпадение «город + название» — обновление анкеты. */
 export async function importCandidates(sql: Sql, user: Actor, form: FormData): Promise<CandidateImport> {
   const file = form.get('file');
   if (!(file instanceof File) || file.size === 0) throw new PortalError('Выберите файл');
@@ -379,21 +308,35 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
     const contacts = str(at(row, 'contacts')).slice(0, 1000) || null;
 
     const [old] = await sql`
-      select id from distributor_candidates
-      where tenant_id = ${user.tenant_id} and lower(city) = lower(${city}) and lower(name) = lower(${name})`;
+      select cp.id, cp.client_since is not null as is_client from counterparties cp
+      left join crm_accounts a on a.counterparty_id = cp.id
+      where cp.tenant_id = ${user.tenant_id} and not cp.deleted
+        and lower(cp.name) = lower(${name}) and lower(coalesce(a.territory, '')) = lower(${city})`;
+    const notes = comment.slice(0, 3000) || null;
+    if (old?.is_client) { res.skipped.push(`${name} (${city}): уже клиент — анкету ведёт клиент в профиле`); continue; }
+    let id: string;
     if (old) {
+      id = old.id;
       await sql`
-        update distributor_candidates set business = ${sql.json(b)}, contacts = coalesce(${contacts}, contacts),
-          comment = coalesce(${comment.slice(0, 3000) || null}, comment), updated_by = ${user.user_id}, updated_at = now()
-        where id = ${old.id}`;
+        update crm_accounts set contacts = coalesce(${contacts}, contacts), notes = coalesce(${notes}, notes),
+          updated_by = ${user.user_id}, updated_at = now()
+        where counterparty_id = ${id}`;
       res.updated++;
     } else {
+      const [cp] = await sql`
+        insert into counterparties (tenant_id, name, source) values (${user.tenant_id}, ${name.slice(0, 200)}, 'portal') returning id`;
+      id = cp.id;
       await sql`
-        insert into distributor_candidates (tenant_id, city, name, business, contacts, comment, created_by, updated_by)
-        values (${user.tenant_id}, ${city.slice(0, 80)}, ${name.slice(0, 200)}, ${sql.json(b)}, ${contacts},
-                ${comment.slice(0, 3000) || null}, ${user.user_id}, ${user.user_id})`;
+        insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
+        values (${id}, ${user.tenant_id}, 'lead', ${city.slice(0, 200)}, ${contacts}, ${notes}, ${user.user_id})`;
+      await sql`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+                values (${user.tenant_id}, ${id}, 'stage', 'Кандидат загружен из таблицы оценки', ${user.user_id})`;
       res.created++;
     }
+    await sql`
+      insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+      values (${id}, ${user.tenant_id}, ${sql.json(b)}, ${user.user_id})
+      on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()`;
   }
   if (!res.created && !res.updated && !res.skipped.length) throw new PortalError('В файле нет строк с названием дистрибьютора');
   return res;

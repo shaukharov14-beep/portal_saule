@@ -4,13 +4,16 @@ import { CategoryBadge } from '@/components/Scoring';
 import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { businessChoiceLabel, CANDIDATE_STATUS, CANDIDATE_STATUSES, CANDIDATE_TONE, CATEGORIES, getWeights, ratedList, totals, type Rated } from '@/lib/portal/scoring';
+import { StageBadge } from '@/components/Sales';
+import { CANDIDATE_STAGES, STAGE_LABEL } from '@/lib/portal/crm';
+import { businessChoiceLabel, CATEGORIES, getWeights, ratedList, totals, type Rated } from '@/lib/portal/scoring';
 import { normName, TABLE_ACCEPT } from '@/lib/tabular';
 
 const fmt = (v: unknown) => (typeof v === 'number' ? v.toLocaleString('ru-RU') : '');
 const score1 = (v: number) => v.toLocaleString('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-/** Подбор дистрибьюторов: сравнительная оценка и рейтинг по городам (шаблон директора по продажам). */
+/** Рейтинг кандидатов по городам (шаблон директора по продажам «Оценка дистрибьюторов РК»). Это вид воронки «Продажи»:
+ *  кандидаты — контрагенты портала до подписания договора; карточка каждого — общая карточка дистрибьютора. */
 export default async function CandidatesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const user = await requireManager();
@@ -26,7 +29,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
   const rows = all
     .filter((r) => !cityQ || normName(r.city) === normName(cityQ))
     .filter((r) => !cat || r.score?.category === cat)
-    .filter((r) => !status || r.status === status);
+    .filter((r) => (status ? r.stage === status : r.stage !== 'declined' || r.kind === 'client'));
 
   // Группы по городам: города с лучшим лидером — выше; внутри — по баллу.
   const groups = new Map<string, Rated[]>();
@@ -41,7 +44,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
 
   const cands = all.filter((r) => r.kind === 'candidate');
   const catCount = (c: string) => cands.filter((r) => r.score?.category === c).length;
-  const inWork = cands.filter((r) => r.status === 'talks' || r.status === 'monitoring').length;
+  const inWork = cands.filter((r) => r.stage === 'talks' || r.stage === 'monitoring').length;
 
   const params = { view, clients: withClients ? '1' : undefined, city: cityQ || undefined, cat: cat || undefined, status: status || undefined };
   const href = (patch: Record<string, string | undefined>) => {
@@ -55,12 +58,12 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Подбор дистрибьюторов</h1>
-          <p className="muted" style={{ margin: 0 }}>Сравнительная оценка кандидатов по ключевым городам: анкета из 11 параметров, итоговый балл 0–100, категория A/B/C/D и ранг в городе.</p>
+          <h1>Рейтинг кандидатов</h1>
+          <p className="muted" style={{ margin: 0 }}>Сравнительная оценка по ключевым городам: анкета из 11 параметров, итоговый балл 0–100, категория A/B/C/D и ранг в городе. Кандидаты — те же карточки, что на доске «Клиенты» в колонках кандидатов.</p>
         </div>
         <div className="row">
           <Link href="/manager/sales/candidates/settings" className="btn">Веса и шкала</Link>
-          <Link href="/manager/sales/candidates/new" className="btn primary">Добавить кандидата</Link>
+          <Link href="/manager/sales/new" className="btn primary">Добавить кандидата</Link>
         </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
@@ -78,7 +81,7 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
             <div className="hint">{c.label.toLowerCase()} — {c.hint}</div>
           </Link>
         ))}
-        <Link href={href({ status: status === 'talks' ? undefined : 'talks', view: 'list' })} className="tile tile-link">
+        <Link href={href({ status: status === 'talks' ? undefined : 'talks', view: 'list' })} className="tile tile-link" title="показать этап «Переговоры»">
           <div className="label">В работе</div>
           <div className="value">{inWork}</div>
           <div className="hint">переговоры и мониторинг</div>
@@ -102,9 +105,9 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
                 <option value="">Все категории</option>
                 {CATEGORIES.map((c) => <option key={c.cat} value={c.cat}>{c.cat} — {c.label}</option>)}
               </select>
-              <select name="status" defaultValue={status} aria-label="Статус">
-                <option value="">Все статусы</option>
-                {CANDIDATE_STATUSES.map((s) => <option key={s} value={s}>{CANDIDATE_STATUS[s]}</option>)}
+              <select name="status" defaultValue={status} aria-label="Этап">
+                <option value="">Все этапы, кроме отказа</option>
+                {[...CANDIDATE_STAGES, 'declined'].map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
               </select>
             </>
           )}
@@ -151,7 +154,8 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
         <h2>Загрузить из Excel</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
           Лист «Оценка дистрибьюторов» по шаблону: колонки «Город», «Название дистрибьютора» и параметры 1–11. Строки без названия пропускаются,
-          итоги, баллы и ранги из файла не берутся — портал считает их сам по текущим весам. Если дистрибьютор с тем же городом и названием уже есть, его анкета обновляется.
+          итоги, баллы и ранги из файла не берутся — портал считает их сам по текущим весам. Каждая строка становится кандидатом (контрагентом портала на этапе «Новый кандидат»);
+          если кандидат с тем же городом и названием уже есть, его анкета обновляется. Анкеты клиентов из файла не меняются.
         </p>
         <form action={candidatesImport} className="row">
           <input type="file" name="file" accept={TABLE_ACCEPT} required />
@@ -165,14 +169,12 @@ export default async function CandidatesPage({ searchParams }: { searchParams: P
 function Row({ r }: { r: Rated }) {
   const b = r.business;
   const t = totals(b);
-  const link = r.kind === 'candidate' ? `/manager/sales/candidates/${r.id}` : `/manager/clients/${r.id}`;
+  const link = `/manager/sales/client/${r.id}/profile`;
   return (
     <tr className={r.kind === 'client' ? 'is-client' : undefined}>
       <td style={{ minWidth: 170 }}>
         <Link href={link}><strong>{r.name}</strong></Link>
-        <div>{r.kind === 'client'
-          ? <span className="badge accent">наш клиент</span>
-          : <span className={`badge ${CANDIDATE_TONE[r.status ?? ''] ?? ''}`}>{CANDIDATE_STATUS[r.status ?? ''] ?? r.status}</span>}</div>
+        <div>{r.kind === 'client' ? <span className="badge accent">наш клиент</span> : <StageBadge stage={r.stage} />}</div>
       </td>
       <td className="num score">{r.score ? score1(r.score.total) : <span className="muted">—</span>}</td>
       <td><CategoryBadge cat={r.score?.category} /></td>
@@ -190,7 +192,7 @@ function Row({ r }: { r: Rated }) {
       <td className="num" title={`город ${fmt(b.trucks_city) || 0} · близкие ${fmt(b.trucks_near) || 0} · дальние ${fmt(b.trucks_far) || 0}`}>{fmt(t.trucks)}</td>
       <td>{businessChoiceLabel('delivery_mode', b.delivery_mode) || <span className="muted">—</span>}</td>
       <td className="num" title={`мороз. ${fmt(b.wh_frozen_m2) || 0} · холод. ${fmt(b.warehouse_cold_m2) || 0} · сухой ${fmt(b.warehouse_dry_m2) || 0}`}>{fmt(t.warehouse)}</td>
-      <td className="clip" title={r.comment ?? ''}>{r.comment || <span className="muted">—</span>}</td>
+      <td className="clip" title={r.notes ?? ''}>{r.notes || <span className="muted">—</span>}</td>
     </tr>
   );
 }

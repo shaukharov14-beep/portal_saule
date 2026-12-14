@@ -40,7 +40,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const st = CONTRACT_STATUS[d.status];
   const isClient = user.role === 'client';
   const canSign = isClient ? d.status === 'draft' && user.client_role === 'owner' : d.status === 'client_signed';
-  const back = isClient ? '/profile/contract' : `/manager/clients/${d.counterparty_id}`;
+  const back = isClient ? '/profile/contract' : `/manager/sales/client/${d.counterparty_id}/documents`;
 
   return (
     <div className="spec">

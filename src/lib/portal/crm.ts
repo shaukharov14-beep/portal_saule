@@ -2,10 +2,19 @@
 import type { Sql } from '../db';
 import { toCents, todayKz } from '../money';
 
-export const STAGES = ['onboarding', 'active', 'growth', 'risk', 'pause'] as const;
-export type Stage = (typeof STAGES)[number];
+// Воронка: кандидат (до подписания договора на портале) → клиент. «Отказ» — архив кандидатов, на доске не показывается.
+export const CANDIDATE_STAGES = ['lead', 'talks', 'monitoring'] as const;
+export const CLIENT_STAGES = ['onboarding', 'active', 'growth', 'risk', 'pause'] as const;
+export const STAGES = [...CANDIDATE_STAGES, ...CLIENT_STAGES] as const;
+export const ALL_STAGES = [...STAGES, 'declined'] as const;
+export type Stage = (typeof ALL_STAGES)[number];
+export const isCandidateStage = (s: string) => (CANDIDATE_STAGES as readonly string[]).includes(s) || s === 'declined';
 
 export const STAGE_LABEL: Record<string, string> = {
+  lead: 'Новый кандидат',
+  talks: 'Переговоры',
+  monitoring: 'Мониторинг',
+  declined: 'Отказ',
   onboarding: 'Подключение',
   active: 'Работаем',
   growth: 'Развитие',
@@ -13,13 +22,20 @@ export const STAGE_LABEL: Record<string, string> = {
   pause: 'Пауза',
 };
 export const STAGE_HINT: Record<string, string> = {
-  onboarding: 'договор, первые заказы, доступ к порталу',
+  lead: 'анкета и оценка',
+  talks: 'условия, договор',
+  monitoring: 'проверяем на территории',
+  declined: 'не работаем',
+  onboarding: 'договор подписан, первые заказы, заведение в 1С',
   active: 'стабильные закупки',
   growth: 'расширяем АКБ и ассортимент',
   risk: 'падение, долг, нет заказов',
   pause: 'временно не работаем',
 };
-export const STAGE_TONE: Record<string, string> = { onboarding: 'info', active: 'ok', growth: 'accent', risk: 'bad', pause: '' };
+export const STAGE_TONE: Record<string, string> = {
+  lead: '', talks: 'info', monitoring: 'warn', declined: 'bad',
+  onboarding: 'info', active: 'ok', growth: 'accent', risk: 'bad', pause: '',
+};
 
 export const ACTIVITY_LABEL: Record<string, string> = {
   call: 'Звонок',
@@ -106,6 +122,7 @@ export type Signal = { tone: 'bad' | 'warn' | 'info'; text: string };
 
 export type SalesRow = {
   id: string; name: string; country: string | null;
+  is_client: boolean; in_1c: boolean; onec_error: string | null;
   stage: Stage; territory: string | null; owner_name: string | null;
   next_action: string | null; next_action_date: string | null;
   currency: string;
@@ -124,15 +141,17 @@ export type SalesRow = {
 const days = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const iso = (d: unknown) => (d ? (d instanceof Date ? d.toISOString() : String(d)).slice(0, 10) : null);
 
-/** Все контрагенты с договорами: CRM-карточка, показатели месяца и прошлого месяца, первичные продажи, сигналы. */
+/** Вся воронка: кандидаты и клиенты (с договором 1С или только подписанным на портале). CRM-карточка, показатели месяца и прошлого месяца, первичные продажи, сигналы. */
 export async function salesRows(sql: Sql, tenantId: string, month: string, counterpartyId?: string): Promise<SalesRow[]> {
   const prev = addMonths(month, -1);
   const next = addMonths(month, 1);
   const rows = await sql`
     with ts as ${statsSource(sql, tenantId)}
     select cp.id, cp.name, cp.country,
-           coalesce(a.stage, 'active') as stage, a.territory, a.next_action, a.next_action_date, ow.full_name as owner_name,
-           main.currency,
+           cp.client_since is not null as is_client, cp.guid_1c is not null as in_1c, cp.onec_error,
+           coalesce(a.stage, case when cp.client_since is null then 'lead' else 'active' end) as stage,
+           a.territory, a.next_action, a.next_action_date, ow.full_name as owner_name,
+           coalesce(main.currency, 'KZT') as currency,
            s.okb, s.akb, s.sellout_amount as sellout, s.source,
            sp.akb as akb_prev, sp.sellout_amount as sellout_prev,
            coalesce(sh.amount, 0) as shipped,
@@ -141,7 +160,7 @@ export async function salesRows(sql: Sql, tenantId: string, month: string, count
            bal.debt, bal.overdue,
            act.last_touch
     from counterparties cp
-    join lateral (
+    left join lateral (
       select currency from contracts c where c.counterparty_id = cp.id
       order by c.active desc, c.contract_date desc nulls last limit 1
     ) main on true
@@ -152,7 +171,7 @@ export async function salesRows(sql: Sql, tenantId: string, month: string, count
     left join lateral (
       select sum(d.amount) as amount from documents d
       where d.counterparty_id = cp.id and d.kind = 'shipment' and not d.deleted
-        and d.doc_date >= ${month} and d.doc_date < ${next} and d.currency = main.currency
+        and d.doc_date >= ${month} and d.doc_date < ${next} and d.currency = coalesce(main.currency, 'KZT')
     ) sh on true
     left join lateral (
       select count(*) as n from orders o where o.counterparty_id = cp.id
@@ -170,7 +189,7 @@ export async function salesRows(sql: Sql, tenantId: string, month: string, count
     left join lateral (
       select sum(b.debt) as debt, sum(b.overdue) as overdue from balances b
       join contracts c on c.id = b.contract_id
-      where c.counterparty_id = cp.id and b.currency = main.currency
+      where c.counterparty_id = cp.id and b.currency = coalesce(main.currency, 'KZT')
     ) bal on true
     left join lateral (
       select max(created_at) as last_touch from crm_activities x where x.counterparty_id = cp.id and x.kind <> 'stage'
@@ -188,6 +207,7 @@ export async function salesRows(sql: Sql, tenantId: string, month: string, count
     const nextDate = iso(r.next_action_date);
     const row: SalesRow = {
       id: r.id, name: r.name, country: r.country,
+      is_client: r.is_client, in_1c: r.in_1c, onec_error: r.onec_error,
       stage: r.stage, territory: r.territory, owner_name: r.owner_name,
       next_action: r.next_action, next_action_date: nextDate,
       currency: r.currency,
@@ -210,6 +230,16 @@ export async function salesRows(sql: Sql, tenantId: string, month: string, count
 /** Что требует действия менеджера — по убыванию важности. */
 function signalsFor(r: SalesRow, today: string): Signal[] {
   const s: Signal[] = [];
+  if (!r.is_client) {
+    // Кандидат: только следующий шаг — заказов, долгов и АКБ у него ещё нет.
+    if (r.stage === 'declined') return s;
+    if (r.next_action_date && r.next_action_date < today) s.push({ tone: 'bad', text: 'Действие просрочено' });
+    if (r.next_action_date === today) s.push({ tone: 'warn', text: 'Действие на сегодня' });
+    if (!r.next_action) s.push({ tone: 'info', text: 'Нет следующего шага' });
+    return s;
+  }
+  if (r.onec_error) s.push({ tone: 'bad', text: '1С не создала контрагента' });
+  else if (!r.in_1c) s.push({ tone: 'info', text: 'Ждёт создания в 1С' });
   if (r.errors) s.push({ tone: 'bad', text: 'Ошибка обмена с 1С' });
   if (r.overdue && toCents(r.overdue) > 0n) s.push({ tone: 'bad', text: 'Просрочка оплаты' });
   if (r.next_action_date && r.next_action_date < today) s.push({ tone: 'bad', text: 'Действие просрочено' });

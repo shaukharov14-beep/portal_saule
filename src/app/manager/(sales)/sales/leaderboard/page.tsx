@@ -62,7 +62,8 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
   const sql = db();
   const month = parseMonth(sp.m) ?? (await defaultMonth(sql, user.tenant_id));
   const prevMonth = addMonths(month, -1);
-  const [now, prev] = await Promise.all([salesRows(sql, user.tenant_id, month), salesRows(sql, user.tenant_id, prevMonth)]);
+  const clientsOnly = (rows: SalesRow[]) => rows.filter((r) => r.is_client);
+  const [now, prev] = (await Promise.all([salesRows(sql, user.tenant_id, month), salesRows(sql, user.tenant_id, prevMonth)])).map(clientsOnly);
 
   const currencies = [...new Set(now.filter((r) => r.akb !== null).map((r) => r.currency))].sort((a, b) => (a === 'KZT' ? -1 : b === 'KZT' ? 1 : a.localeCompare(b)));
   const cur = sp.cur && currencies.includes(sp.cur) ? sp.cur : (currencies[0] ?? 'KZT');

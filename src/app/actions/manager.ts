@@ -107,7 +107,7 @@ export async function createUser(form: FormData) {
   const u = await requireManager();
   const sql = db();
   const counterpartyId = String(form.get('counterparty_id') ?? '') || null;
-  const back = counterpartyId ? `/manager/clients/${counterpartyId}` : '/manager/team';
+  const back = counterpartyId ? `/manager/sales/client/${counterpartyId}/documents` : '/manager/team';
   const role = counterpartyId ? 'client' : String(form.get('role') ?? 'manager');
   const email = normalizeEmail(String(form.get('email') ?? ''));
   const fullName = String(form.get('full_name') ?? '').trim();
@@ -151,7 +151,7 @@ export async function setUserActive(form: FormData) {
 async function managerCounterparty(form: FormData) {
   const u = await requireManager();
   const id = String(form.get('counterparty_id') ?? '');
-  const back = `/manager/clients/${id}`;
+  const back = `/manager/sales/client/${id}/documents`;
   if (!/^[0-9a-f-]{36}$/i.test(id)) redirect('/manager/clients');
   const [cp] = await db()`select id from counterparties where id = ${id} and tenant_id = ${u.tenant_id}`;
   if (!cp) redirect('/manager/clients');

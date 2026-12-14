@@ -5,7 +5,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith, safeBack } from '@/lib/portal/context';
 import { PortalError } from '@/lib/portal/orders';
-import { deleteCandidate, importCandidates, resetWeights, saveCandidate, saveWeights } from '@/lib/portal/scoring';
+import { importCandidates, resetWeights, saveWeights } from '@/lib/portal/scoring';
 
 const LIST = '/manager/sales/candidates';
 
@@ -22,18 +22,19 @@ async function run(back: string, fn: () => Promise<string | { ok: string; to: st
   redirect(backWith(res.to, 'ok', res.ok));
 }
 
-export async function candidateSave(form: FormData) {
-  const u = await requireManager();
-  const isNew = !String(form.get('id') ?? '');
-  await run(safeBack(form.get('back'), LIST), async () => {
-    const id = await saveCandidate(db(), u, form);
-    return { ok: isNew ? 'Кандидат добавлен' : 'Анкета сохранена', to: `${LIST}/${id}` };
-  });
-}
-
+/** Удалить кандидата (контрагент портала без договора и без кода 1С). Клиенты не удаляются. */
 export async function candidateDelete(form: FormData) {
   const u = await requireManager();
-  await run(LIST, async () => { await deleteCandidate(db(), u, String(form.get('id') ?? '')); return 'Кандидат удалён'; });
+  const id = String(form.get('id') ?? '');
+  await run(`/manager/sales/client/${id}/profile`, async () => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new PortalError('Кандидат не найден');
+    const rows = await db()`
+      update counterparties set deleted = true, updated_at = now()
+      where id = ${id} and tenant_id = ${u.tenant_id} and source = 'portal' and guid_1c is null and client_since is null
+      returning id`;
+    if (!rows.length) throw new PortalError('Удалить можно только кандидата — клиента переведите на этап «Пауза»');
+    return { ok: 'Кандидат удалён', to: LIST };
+  });
 }
 
 export async function candidatesImport(form: FormData) {

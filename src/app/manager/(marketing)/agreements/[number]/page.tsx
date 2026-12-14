@@ -22,7 +22,7 @@ export default async function ManagerAgreementPage({ params, searchParams }: {
       <div className="page-head">
         <div><p className="small" style={{ margin: 0 }}><Link href="/manager/agreements">← Соглашения</Link></p>
           <h1>{a.title ?? 'Соглашение'} {a.number} <AgreementStateBadge a={a as never} /></h1>
-          <p className="muted" style={{ margin: 0 }}><Link href={`/manager/clients/${a.counterparty_id}`}>{a.counterparty_name}</Link></p></div>
+          <p className="muted" style={{ margin: 0 }}><Link href={`/manager/sales/client/${a.counterparty_id}/documents`}>{a.counterparty_name}</Link></p></div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
       <AgreementView data={data} orderBase="/manager/orders" side="factory"

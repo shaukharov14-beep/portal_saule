@@ -30,7 +30,7 @@ export async function contractSettings(form: FormData) {
 export async function contractCreate(form: FormData) {
   const u = await requireManager();
   const cp = String(form.get('counterparty_id') ?? '');
-  const back = form.get('back') === 'list' ? '/manager/contracts' : `/manager/clients/${UUID.test(cp) ? cp : ''}`;
+  const back = form.get('back') === 'list' ? '/manager/contracts' : `/manager/sales/client/${UUID.test(cp) ? cp : ''}/documents`;
   let number = '';
   await run(back, async () => {
     if (!UUID.test(cp)) throw new PortalError('Выберите контрагента');
@@ -61,7 +61,7 @@ export async function contractOriginal(form: FormData) {
 export async function counterpartySeal(form: FormData) {
   const u = await requireUser();
   const cp = u.role === 'client' ? u.counterparty_id! : String(form.get('counterparty_id') ?? '');
-  const back = u.role === 'client' ? '/profile/contract' : `/manager/clients/${UUID.test(cp) ? cp : ''}`;
+  const back = u.role === 'client' ? '/profile/contract' : `/manager/sales/client/${UUID.test(cp) ? cp : ''}/documents`;
   await run(back, async () => {
     if (!UUID.test(cp)) throw new PortalError('Контрагент не найден');
     await saveClientSeal(db(), u, cp, form);

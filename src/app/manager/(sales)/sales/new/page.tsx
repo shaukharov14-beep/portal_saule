@@ -1,0 +1,33 @@
+import Link from 'next/link';
+import { crmCreateCandidate } from '@/app/actions/crm';
+import { Flash } from '@/components/ui';
+import { requireManager } from '@/lib/auth';
+import { CITIES } from '@/lib/portal/scoring';
+
+/** Новый кандидат: контрагент портала без кода 1С. Анкета и оценка — в его карточке. */
+export default async function NewCandidate({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  await requireManager();
+  return (
+    <div className="stack">
+      <div className="row"><Link href="/manager/sales?view=board" className="small">← Продажи</Link></div>
+      <div className="page-head"><div>
+        <h1>Новый кандидат</h1>
+        <p className="muted" style={{ margin: 0 }}>Кандидат сразу заводится как контрагент портала. Клиентом он станет после подписания договора на портале, тогда 1С заберёт его через обмен.</p>
+      </div></div>
+      <Flash ok={sp.ok} error={sp.err} />
+      <form action={crmCreateCandidate} className="card stack" style={{ gap: 12 }}>
+        <div className="form-grid">
+          <label className="field">Название дистрибьютора<input name="name" required maxLength={200} /></label>
+          <label className="field">Город
+            <input name="territory" list="cities" required maxLength={200} />
+            <datalist id="cities">{CITIES.map((x) => <option key={x} value={x} />)}</datalist>
+          </label>
+        </div>
+        <label className="field">Контакты: ЛПР, телефон, адрес, сайт<textarea name="contacts" maxLength={1000} /></label>
+        <label className="field">Комментарий<textarea name="notes" maxLength={3000} /></label>
+        <div><button className="btn primary">Добавить и заполнить анкету</button></div>
+      </form>
+    </div>
+  );
+}

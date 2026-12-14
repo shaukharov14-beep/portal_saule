@@ -7,13 +7,14 @@ import { crmMoveStage } from '@/app/actions/crm';
 
 export type BoardCard = {
   id: string; name: string; stage: string; territory: string | null;
+  candidate: boolean; score: string | null; category: string | null;
   akb: string; akbDelta: number | null; avg: string; coverage: number | null;
   nextAction: string | null; nextDate: string | null; nextLate: boolean; nextToday: boolean;
   signals: { tone: string; text: string }[];
 };
 
 /** Канбан по этапам работы с контрагентом. Карточку перетаскивают в другой столбец — этап меняется и пишется в журнал. */
-export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { key: string; label: string; hint: string }[] }) {
+export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { key: string; label: string; hint: string; candidate: boolean }[] }) {
   const router = useRouter();
   const [local, setLocal] = useState<Record<string, string>>({});
   const [over, setOver] = useState<string | null>(null);
@@ -45,7 +46,7 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
           return (
             <section
               key={col.key}
-              className={`board-col ${over === col.key ? 'over' : ''}`}
+              className={`board-col ${col.candidate ? 'cand' : ''} ${over === col.key ? 'over' : ''}`}
               onDragOver={(e) => { e.preventDefault(); setOver(col.key); }}
               onDragLeave={() => setOver((o) => (o === col.key ? null : o))}
               onDrop={(e) => { e.preventDefault(); setOver(null); move(e.dataTransfer.getData('text/plain'), col.key); }}
@@ -63,6 +64,12 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
                 >
                   <Link href={`/manager/sales/client/${c.id}`} className="board-name">{c.name}</Link>
                   {c.territory && <div className="small muted">{c.territory}</div>}
+                  {c.candidate ? (
+                    <dl className="board-kpi">
+                      <div><dt>Балл</dt><dd>{c.score ?? '—'}</dd></div>
+                      <div><dt>Категория</dt><dd>{c.category ?? '—'}</dd></div>
+                    </dl>
+                  ) : (
                   <dl className="board-kpi">
                     <div><dt>АКБ</dt><dd>{c.akb}{c.akbDelta !== null && c.akbDelta !== 0 && (
                       <span className={`delta ${c.akbDelta > 0 ? 'up' : 'down'}`}>{c.akbDelta > 0 ? '▲ +' : '▼ −'}{Math.abs(c.akbDelta).toLocaleString('ru-RU')}%</span>
@@ -70,6 +77,7 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
                     <div><dt>В точку</dt><dd>{c.avg}</dd></div>
                     {c.coverage !== null && <div><dt>Покрытие</dt><dd>{c.coverage.toLocaleString('ru-RU')}%</dd></div>}
                   </dl>
+                  )}
                   {c.nextAction ? (
                     <div className={`board-next ${c.nextLate ? 'late' : c.nextToday ? 'today' : ''}`}>
                       <span>→ {c.nextAction}</span>
@@ -82,7 +90,8 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
                   <label className="board-move small muted">
                     Этап
                     <select value={stageOf(c)} onChange={(e) => move(c.id, e.target.value)}>
-                      {columns.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                      {columns.filter((o) => o.candidate === c.candidate).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                      {c.candidate && <option value="declined">Отказ</option>}
                     </select>
                   </label>
                 </article>

@@ -285,10 +285,84 @@ await step('несуществующий заказ → 404', async () => {
   assert.equal(r.status, 404);
 });
 
+// ───────── Новые клиенты портала → 1С ─────────
+const [tenant] = await sql`select id from tenants order by created_at limit 1`;
+async function portalCp(name, { client = false, bin = null } = {}) {
+  const [cp] = await sql`
+    insert into counterparties (tenant_id, name, source, client_since)
+    values (${tenant.id}, ${name}, 'portal', ${client ? new Date() : null}) returning id`;
+  if (bin) await sql`insert into counterparty_profiles (counterparty_id, tenant_id, bin, legal_name) values (${cp.id}, ${tenant.id}, ${bin}, ${'ТОО «' + name + '»'})`;
+  return cp.id;
+}
+const candidate = await portalCp('Кандидат без договора');
+const newClient = await portalCp('Новый клиент портала', { client: true, bin: '990011223344' });
+
+await step('новые клиенты: кандидат не отдаётся, клиент после договора — отдаётся с реквизитами', async () => {
+  const r = await call('GET', '/counterparties/pending');
+  assert.equal(r.status, 200);
+  const ids = r.body.counterparties.map((c) => c.portal_id);
+  assert.ok(!ids.includes(candidate));
+  const c = r.body.counterparties.find((x) => x.portal_id === newClient);
+  assert.ok(c, 'нет нового клиента в pending');
+  assert.equal(c.bin, '990011223344');
+  assert.equal(c.legal_name, 'ТОО «Новый клиент портала»');
+});
+
+await step('кандидату нельзя присвоить GUID 1С', async () => {
+  const r = await call('POST', `/counterparties/${candidate}/created`, { guid: 'cp-cand' });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, 'not_a_client');
+});
+
+await step('created: GUID занят другим контрагентом → 409', async () => {
+  const r = await call('POST', `/counterparties/${newClient}/created`, { guid: g.cpKz });
+  assert.equal(r.status, 409);
+  assert.equal(r.body.error.code, 'guid_taken');
+});
+
+await step('created: GUID записан, повтор безопасен, из pending ушёл', async () => {
+  const a = await call('POST', `/counterparties/${newClient}/created`, { guid: 'cp-portal-0001' });
+  assert.equal(a.status, 200);
+  assert.equal(a.body.status, 'linked');
+  const b = await call('POST', `/counterparties/${newClient}/created`, { guid: 'cp-portal-0001' });
+  assert.equal(b.body.status, 'already_linked');
+  const c = await call('POST', `/counterparties/${newClient}/created`, { guid: 'cp-other' });
+  assert.equal(c.status, 409);
+  const p = await call('GET', '/counterparties/pending');
+  assert.ok(!p.body.counterparties.some((x) => x.portal_id === newClient));
+  // Дальше это обычный контрагент 1С: пакет справочника обновляет ту же запись, договор привязывается.
+  const u = await post('/counterparties', [{ guid: 'cp-portal-0001', name: 'ТОО «Новый клиент» (1С)', bin: '990011223344' }]);
+  assert.deepEqual(u.body.accepted, ['cp-portal-0001']);
+  const rows = await sql`select id, name from counterparties where guid_1c = 'cp-portal-0001'`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, newClient);
+});
+
+await step('error: клиент уходит из pending до повтора; неизвестный id → 404', async () => {
+  const id = await portalCp('Клиент с ошибкой 1С', { client: true });
+  const r = await call('POST', `/counterparties/${id}/error`, { code: 'bin_invalid', message: 'БИН не прошёл проверку' });
+  assert.equal(r.status, 200);
+  const p = await call('GET', '/counterparties/pending');
+  assert.ok(!p.body.counterparties.some((x) => x.portal_id === id));
+  const [cp] = await sql`select onec_error from counterparties where id = ${id}`;
+  assert.match(cp.onec_error, /bin_invalid/);
+  const nf = await call('POST', '/counterparties/00000000-0000-0000-0000-000000000000/error', { code: 'x', message: 'y' });
+  assert.equal(nf.status, 404);
+});
+
+await step('справочник 1С связывает клиента портала по БИН, а не дублирует', async () => {
+  const id = await portalCp('Клиент, заведённый в 1С вручную', { client: true, bin: '770000000077' });
+  const r = await post('/counterparties', [{ guid: 'cp-manual-0077', name: 'ТОО «Вручную»', bin: '770000000077' }]);
+  assert.deepEqual(r.body.accepted, ['cp-manual-0077']);
+  const rows = await sql`select id from counterparties where guid_1c = 'cp-manual-0077'`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, id);
+});
+
 await step('журнал обмена фиксирует ошибки', async () => {
   const rows = await sql`select error_code from exchange_log where result = 'error'`;
   const codes = new Set(rows.map((r) => r.error_code));
-  for (const c of ['validation_error', 'counterparty_not_found', 'product_not_found', 'currency_mismatch', 'order_already_invoiced', 'price_mismatch']) {
+  for (const c of ['validation_error', 'counterparty_not_found', 'product_not_found', 'currency_mismatch', 'order_already_invoiced', 'price_mismatch', 'guid_taken', 'bin_invalid']) {
     assert.ok(codes.has(c), `нет ${c} в журнале`);
   }
 });

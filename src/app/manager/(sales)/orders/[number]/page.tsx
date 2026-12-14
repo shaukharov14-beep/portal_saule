@@ -131,7 +131,7 @@ export default async function ManagerOrderPage({ params, searchParams }: {
               <dt>Данные 1С на</dt><dd>{fmtDateTime(bal.as_of)}</dd>
             </dl>
           ) : <p className="muted">Сальдо по договору из 1С ещё не приходило.</p>}
-          <p className="small" style={{ marginTop: 12 }}><Link href={`/manager/clients/${o.cp_id}`}>Карточка контрагента →</Link></p>
+          <p className="small" style={{ marginTop: 12 }}><Link href={`/manager/sales/client/${o.cp_id}/documents`}>Карточка контрагента →</Link></p>
         </section>
 
         {['confirmed', 'invoiced'].includes(o.status) && !canDecide && (

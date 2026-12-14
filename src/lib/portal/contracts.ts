@@ -4,6 +4,7 @@ import type { Sql } from '../db';
 import { saveUpload, FileError } from '../files';
 import { fmtDate, todayKz } from '../money';
 import { PortalError } from './orders';
+import { STAGE_LABEL } from './crm';
 
 type Actor = { user_id: string; tenant_id: string; role: string; counterparty_id?: string | null; client_role?: string | null };
 
@@ -263,6 +264,21 @@ export async function signDraft(sql: Sql, user: Actor, number: string) {
         update contract_drafts set status = 'signed', factory_signed_by = ${user.user_id}, factory_signed_at = now(),
           factory_sign_file_id = ${f.sign_file_id}, factory_stamp_file_id = ${f.stamp_file_id}, updated_at = now()
         where id = ${d.id}`;
+      // Подписанный договор делает кандидата клиентом: он переходит на этап «Подключение» и уходит в 1С через обмен.
+      const [cp] = await tx`select client_since, guid_1c from counterparties where id = ${d.counterparty_id} for update`;
+      if (cp && !cp.client_since) {
+        await tx`update counterparties set client_since = now(), updated_at = now() where id = ${d.counterparty_id}`;
+        const [acc] = await tx`select stage from crm_accounts where counterparty_id = ${d.counterparty_id}`;
+        await tx`
+          insert into crm_accounts (counterparty_id, tenant_id, stage, updated_by)
+          values (${d.counterparty_id}, ${user.tenant_id}, 'onboarding', ${user.user_id})
+          on conflict (counterparty_id) do update set stage = 'onboarding', updated_at = now(), updated_by = excluded.updated_by`;
+        await tx`
+          insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+          values (${user.tenant_id}, ${d.counterparty_id}, 'stage',
+                  ${`${STAGE_LABEL[acc?.stage ?? 'lead'] ?? 'Кандидат'} → Подключение: подписан договор ${d.number}${cp.guid_1c ? '' : ', передаётся в 1С'}`},
+                  ${user.user_id})`;
+      }
     }
   });
 }

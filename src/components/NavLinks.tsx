@@ -44,8 +44,9 @@ export function ContractGate({ hasContract, children }: { hasContract: boolean; 
   if (hasContract || path === '/profile' || path.startsWith('/profile/')) return <>{children}</>;
   return (
     <div className="card">
-      <h1>Нет действующих договоров</h1>
-      <p className="muted">Каталог и заказы откроются, когда в 1С будет действующий договор с вашей компанией. Обратитесь к вашему менеджеру. Пока можно заполнить <Link href="/profile">профиль компании</Link>.</p>
+      <h1>Договор ещё не действует</h1>
+      <p className="muted">Каталог и заказы откроются, когда договор с КФ «Сауле» будет подписан и заведён в учёт фабрики.
+        Пока заполните <Link href="/profile">реквизиты компании</Link> и <Link href="/profile/business">анкету «О бизнесе»</Link>, загрузите подпись и печать и подпишите договор в разделе <Link href="/profile/contract">«Договор»</Link>, когда менеджер его подготовит.</p>
     </div>
   );
 }

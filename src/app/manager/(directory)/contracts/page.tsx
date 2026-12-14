@@ -17,7 +17,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
       <div className="page-head">
         <div><h1>Договоры</h1><p className="muted" style={{ margin: 0 }}>Договор из анкеты клиента: электронная подпись руководителя клиента, затем фабрики; оригинал — отметкой.</p></div>
         <div className="row">
-          <a className="btn" href="/manager/contracts/registry.csv">Скачать реестр (Excel)</a>
+          <a className="btn" href="/manager/contracts/registry.xlsx">Скачать реестр (Excel)</a>
           <Link className="btn" href="/manager/contracts/settings">Шаблон и реквизиты фабрики</Link>
         </div>
       </div>

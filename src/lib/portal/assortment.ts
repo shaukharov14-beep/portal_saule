@@ -94,3 +94,14 @@ export const growth = (a: { kg: number; amount: number; pkg: number; pamount: nu
   const p = prevVal(a, m);
   return p > 0 ? val(a, m) / p - 1 : null;
 };
+
+/** Помесячно по парам «контрагент × товар» за период (для промежуточных итогов в таблице товаров). */
+export async function pairMonths(sql: Sql, tenantId: string, from: string, to: string) {
+  const rows = await sql`
+    select counterparty_id as cp, product_id as product, to_char(month, 'YYYY-MM') as m,
+           sum(weight_kg) as kg, sum(amount) as amount
+    from sales_lines
+    where tenant_id = ${tenantId} and month >= ${iso(from)} and month <= ${iso(to)}
+    group by counterparty_id, product_id, month`;
+  return rows.map((r) => ({ cp: r.cp as string, product: r.product as string, m: r.m as string, kg: Number(r.kg), amount: Number(r.amount) }));
+}

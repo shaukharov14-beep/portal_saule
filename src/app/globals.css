@@ -552,3 +552,16 @@ details.act .form-grid { min-width: 260px; }
   .shipdocs .sd-land { page: land; }
   .shipdocs tr { break-inside: avoid; }
 }
+
+/* Отчёт по ассортименту: колонки периодов, сворачиваемые как группировка в Excel */
+.seg button { padding: 7px 14px; color: var(--ink-2); font: inherit; font-weight: 500; background: none; border: 0; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { background: var(--bg); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.pm-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 0 20px 12px; }
+table.data.pm th.pm-q, table.data.pm td.pm-q { background: #f8f6f1; font-weight: 600; border-left: 1px solid var(--line); white-space: nowrap; }
+table.data.pm th.pm-month, table.data.pm td.pm-month { color: var(--ink-2); }
+table.data.pm .pm-name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 200px; }
+table.data.pm th.pm-name { background: #fbfaf7; }
+.pm-toggle { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; vertical-align: -3px; }
+.pm-toggle:hover { border-color: var(--ink-3); color: var(--ink); }

@@ -11,7 +11,9 @@ import { db } from '@/lib/db';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
 import { listAgreements } from '@/lib/portal/agreements';
 import { imageDataUri, listDrafts } from '@/lib/portal/contracts';
-import { BUSINESS_SECTIONS, businessValue, COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
+import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
+import { getWeights, scoreOf, type Biz } from '@/lib/portal/scoring';
+import { BusinessView, ScoreBreakdown } from '@/components/Scoring';
 
 export default async function ClientCard({ params, searchParams }: {
   params: Promise<{ id: string }>;
@@ -40,6 +42,7 @@ export default async function ClientCard({ params, searchParams }: {
     select cpp.*, u.full_name as updated_by_name from counterparty_profiles cpp
     left join profiles u on u.user_id = cpp.updated_by
     where cpp.counterparty_id = ${id}`;
+  const weights = await getWeights(sql, user.tenant_id);
   const files = await listCounterpartyFiles(sql, user.tenant_id, id);
   const agreements = await listAgreements(sql, user.tenant_id, id);
   const back = `/manager/clients/${id}`;
@@ -121,18 +124,12 @@ export default async function ClientCard({ params, searchParams }: {
       <section className="card">
         <h2>О бизнесе</h2>
         {!anketa || Object.keys(anketa.business ?? {}).length === 0 ? <p className="muted">Контрагент ещё не заполнил анкету бизнеса (Профиль → О бизнесе).</p> : (
-          <div className="grid-2">
-            {BUSINESS_SECTIONS.map((s) => (
-              <div key={s.title}>
-                <div className="small muted" style={{ fontWeight: 600, marginBottom: 4 }}>{s.title}</div>
-                <table className="data"><tbody>
-                  {s.fields.map((f) => (
-                    <tr key={f.key}><td className="muted small" style={{ width: '45%' }}>{f.label}</td>
-                      <td style={{ whiteSpace: 'pre-wrap' }}>{businessValue(f, (anketa.business as Record<string, unknown>)[f.key]) || <span className="muted">—</span>}</td></tr>
-                  ))}
-                </tbody></table>
-              </div>
-            ))}
+          <div className="stack">
+            <div>
+              <div className="small muted" style={{ fontWeight: 600, marginBottom: 8 }}>Оценка дистрибьютора · <Link href="/manager/sales/candidates?clients=1">сравнить с кандидатами</Link></div>
+              <ScoreBreakdown score={scoreOf(anketa.business as Biz, weights)} weights={weights} />
+            </div>
+            <BusinessView business={anketa.business as Biz} />
           </div>
         )}
       </section>

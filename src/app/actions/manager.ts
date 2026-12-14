@@ -81,13 +81,13 @@ export async function managerResolveClaim(form: FormData) {
 
 export async function managerOrderSettings(form: FormData) {
   const u = await requireManager();
-  await runOn('/manager/products', 'Настройка сохранена', () => saveOrderSettings(db(), u, Number(form.get('stock_cover_days'))));
+  await runOn('/manager/products/packaging', 'Настройка сохранена', () => saveOrderSettings(db(), u, Number(form.get('stock_cover_days'))));
 }
 
 export async function managerPackaging(form: FormData) {
   const u = await requireManager();
-  const back = String(form.get('back') ?? '/manager/products');
-  await runOn(back.startsWith('/manager/products') ? back : '/manager/products', 'Упаковка сохранена', () => savePackaging(db(), u, form));
+  const back = String(form.get('back') ?? '/manager/products/packaging');
+  await runOn(back.startsWith('/manager/products/packaging') ? back : '/manager/products/packaging', 'Упаковка сохранена', () => savePackaging(db(), u, form));
 }
 
 export async function managerReject(form: FormData) {

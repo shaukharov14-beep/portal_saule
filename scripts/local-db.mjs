@@ -9,10 +9,13 @@ const PORT = Number(process.env.LOCAL_DB_PORT ?? 54329);
 const TOKEN = process.env.LOCAL_1C_TOKEN ?? 'local-test-token';
 
 const db = await PGlite.create();
-for (const m of ['0001_init.sql', '0002_portal.sql', '0003_profile.sql', '0004_analytics.sql', '0005_crm.sql', '0006_orders_flow.sql', '0007_marketing_agreements.sql', '0008_contracts_novelties.sql', '0011_sales_report.sql']) {
+for (const m of ['0001_init.sql', '0002_portal.sql', '0003_profile.sql', '0004_analytics.sql', '0005_crm.sql', '0006_orders_flow.sql', '0007_marketing_agreements.sql', '0008_contracts_novelties.sql', '0009_distributor_scoring.sql']) {
   await db.exec(readFileSync(new URL(`../db/migrations/${m}`, import.meta.url), 'utf8'));
 }
 const { rows } = await db.query(`insert into tenants (name) values ('КФ «Сауле»') returning id`);
+// 0010 заполняет каналы цен для существующих арендаторов — поэтому после создания арендатора.
+await db.exec(readFileSync(new URL('../db/migrations/0010_pricing.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../db/migrations/0011_sales_report.sql', import.meta.url), 'utf8'));
 await db.query(`insert into integration_tokens (tenant_id, name, token_hash) values ($1, 'local', $2)`, [
   rows[0].id,
   createHash('sha256').update(TOKEN).digest('hex'),

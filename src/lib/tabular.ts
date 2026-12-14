@@ -12,12 +12,17 @@ export const TABLE_ACCEPT = '.xlsx,.csv,.txt';
 const MAX_BYTES = 4 * 1024 * 1024;
 
 export async function readTable(file: File): Promise<Grid> {
+  return (await readTableSheets(file))[0];
+}
+
+/** Все листы книги по порядку (CSV — один лист). Для файлов, где нужная таблица не на первом листе. */
+export async function readTableSheets(file: File): Promise<Grid[]> {
   if (file.size === 0) throw new TableError('Файл пустой');
   if (file.size > MAX_BYTES) throw new TableError('Файл больше 4 МБ');
   const buf = Buffer.from(await file.arrayBuffer());
-  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf).grid;
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf).map((x) => x.grid);
   if (buf[0] === 0xd0 && buf[1] === 0xcf) throw new TableError('Старый формат .xls не поддерживается: сохраните файл как .xlsx или .csv');
-  return parseCsv(decodeText(buf));
+  return [parseCsv(decodeText(buf))];
 }
 
 export const REPORT_ACCEPT = '.xls,.xlsx';
@@ -30,7 +35,7 @@ export async function readGroupedTable(file: File, maxBytes = 4.4 * 1024 * 1024)
   if (file.size === 0) throw new TableError('Файл пустой');
   if (file.size > maxBytes) throw new TableError(`Файл больше ${Math.floor(maxBytes / 1024 / 1024 * 10) / 10} МБ: выгрузите период частями`);
   const buf = Buffer.from(await file.arrayBuffer());
-  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf);
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf)[0];
   if (buf[0] === 0xd0 && buf[1] === 0xcf) {
     try { return readXls(buf); } catch (e) {
       if (e instanceof XlsError) throw new TableError(e.message);
@@ -114,24 +119,28 @@ function colIndex(ref: string): number {
   return n - 1;
 }
 
-function readXlsx(buf: Buffer): { grid: Grid; levels: number[] } {
+/** Листы книги .xlsx (в порядке книги): ячейки и уровень группировки каждой строки. */
+function readXlsx(buf: Buffer): { grid: Grid; levels: number[] }[] {
   const files = unzip(buf);
   const shared = [...(files.get('xl/sharedStrings.xml')?.toString('utf8') ?? '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => runs(m[1]));
 
-  // Первый лист по порядку в книге.
-  let sheetPath: string | undefined;
+  // Листы в порядке книги; если связи не прочитались — все листы по имени файла.
   const wb = files.get('xl/workbook.xml')?.toString('utf8') ?? '';
   const rels = files.get('xl/_rels/workbook.xml.rels')?.toString('utf8') ?? '';
-  const firstRid = wb.match(/<sheet\b[^>]*\br:id="([^"]+)"/)?.[1];
-  if (firstRid) {
-    const target = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0])
-      .find((r) => r.includes(`Id="${firstRid}"`))?.match(/Target="([^"]+)"/)?.[1];
-    if (target) sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+  const relTags = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]);
+  const paths: string[] = [];
+  for (const m of wb.matchAll(/<sheet\b[^>]*\br:id="([^"]+)"/g)) {
+    const target = relTags.find((r) => r.includes(`Id="${m[1]}"`))?.match(/Target="([^"]+)"/)?.[1];
+    if (!target) continue;
+    const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+    if (files.has(path)) paths.push(path);
   }
-  if (!sheetPath || !files.has(sheetPath)) sheetPath = [...files.keys()].filter((k) => k.startsWith('xl/worksheets/')).sort()[0];
-  if (!sheetPath) throw new TableError('В файле .xlsx нет листов');
-  const xml = files.get(sheetPath)!.toString('utf8');
+  if (!paths.length) paths.push(...[...files.keys()].filter((k) => k.startsWith('xl/worksheets/')).sort());
+  if (!paths.length) throw new TableError('В файле .xlsx нет листов');
+  return paths.map((p) => readSheet(files.get(p)!.toString('utf8'), shared));
+}
 
+function readSheet(xml: string, shared: string[]): { grid: Grid; levels: number[] } {
   const grid: Grid = [];
   const levels: number[] = [];
   for (const rm of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {

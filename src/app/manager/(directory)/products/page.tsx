@@ -7,6 +7,9 @@ import { fmtDate, fmtDateTime, todayKz } from '@/lib/money';
 import { channelPrice, channelSums, loadChannels, loadMatrix, recentPricingLog } from '@/lib/portal/pricing';
 import { TABLE_ACCEPT } from '@/lib/tabular';
 
+// Загрузка прайса идёт из этой страницы: даём функции на Vercel больше времени, чем 10 с по умолчанию.
+export const maxDuration = 60;
+
 const price = (v: number | null) => (v === null ? '—' : v.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }));
 const pctText = (v: number) => v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '%';
 

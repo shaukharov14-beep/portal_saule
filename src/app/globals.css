@@ -490,3 +490,9 @@ table.data td.channel-name { min-width: 340px; }
 
 .board-col.cand { background: #f3f1ec; border-style: dashed; border-color: #ddd8cd; }
 .board-col.cand.over { border-color: var(--accent); }
+
+/* Ручной обмен с 1С: формы, раскрывающиеся в строке таблицы */
+details.act > summary { list-style: none; display: inline-flex; cursor: pointer; }
+details.act > summary::-webkit-details-marker { display: none; }
+details.act[open] > summary { margin-bottom: 10px; }
+details.act .form-grid { min-width: 260px; }

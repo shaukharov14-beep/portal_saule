@@ -79,7 +79,16 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
     sql`select max(created_at) as at from exchange_log where tenant_id = ${user.tenant_id}`,
   ]);
   const staleMin = last.at ? Math.round((Date.now() - new Date(last.at).getTime()) / 60_000) : null;
-  const stale = staleMin === null || staleMin > 15;
+  // Пока 1С не обращается к порталу (обмена не было 30 дней), счета и отгрузки вносятся вручную: вместо «нет связи» —
+  // заказы, которые ждут ручного ввода в 1С.
+  const manualMode = staleMin === null || staleMin > 30 * 24 * 60;
+  const stale = !manualMode && staleMin > 15;
+  const [manual] = manualMode
+    ? await sql`select count(*) filter (where status = 'confirmed' and invoice_guid_1c is null)::int as to_invoice,
+                       count(*) filter (where status = 'invoiced')::int as to_ship
+                from orders where tenant_id = ${user.tenant_id}`
+    : [{ to_invoice: 0, to_ship: 0 }];
+  const manualTodo = manual.to_invoice + manual.to_ship;
 
   const t = d.totals;
   const periodLabel = (m: number) => (m === 1 ? 'январь' : `январь–${MONTHS_FULL[m - 1]}`);
@@ -93,7 +102,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
   const costCov = t.cost_coverage;
   const marginState: 'ok' | 'approx' | 'none' = t.margin_pct === null || costCov === null || costCov < COST_MIN ? 'none' : costCov < COST_OK ? 'approx' : 'ok';
   const approx = marginState === 'approx' ? '≈ ' : '';
-  const todo = waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0);
+  const todo = waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0) + (manualTodo ? 1 : 0);
 
   // Последний месяц периода.
   const lm = d.months[through - 1];
@@ -150,6 +159,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
               waiting.length && `заказов ждут подтверждения — ${waiting.length}`,
               errors.length && `ошибок 1С — ${errors.length}`,
               stale && 'нет связи с 1С',
+              manualTodo && `внести в 1С вручную — ${manualTodo}`,
               overdue.length && `просрочка у ${overdue.length} ${plural(overdue.length, 'клиента', 'клиентов', 'клиентов')}`,
               steps.length && `шагов по клиентам — ${steps.length}`,
             ].filter(Boolean).join(' · ')}
@@ -272,9 +282,16 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
               </div>
             )}
 
-            {(errors.length > 0 || stale) && (
+            {(errors.length > 0 || stale || manualTodo > 0) && (
               <div className="decide-group">
                 <h3>Обмен с 1С</h3>
+                {manualTodo > 0 && (
+                  <p className="decide-line">
+                    {[manual.to_invoice && `ждут счёта — ${manual.to_invoice}`, manual.to_ship && `ждут отгрузки — ${manual.to_ship}`].filter(Boolean).join(', ')}.
+                    {' '}<span className="muted">1С пока не подключена: заказы вводятся в 1С вручную, счёт и накладная вносятся на портал.</span>
+                    {' '}<Link href="/manager/manual">Ручной обмен</Link>
+                  </p>
+                )}
                 {stale && (
                   <p className="decide-line tone-bad">
                     {staleMin === null ? 'Обмена с 1С ещё не было.' : `Нет связи с 1С ${staleMin < 120 ? `${staleMin} мин` : `с ${fmtDateTime(last.at)}`}.`}

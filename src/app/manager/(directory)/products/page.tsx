@@ -1,103 +1,226 @@
 import Link from 'next/link';
-import { managerOrderSettings, managerPackaging } from '@/app/actions/manager';
+import { createPriceItem, matchPriceItems, togglePriceItem, updateBasePrices, uploadPriceList } from '@/app/actions/pricing';
 import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { fmtQty } from '@/lib/money';
-import { getOrderSettings } from '@/lib/portal/orderflow';
+import { fmtDate, fmtDateTime, todayKz } from '@/lib/money';
+import { channelPrice, channelSums, loadChannels, loadMatrix, recentPricingLog } from '@/lib/portal/pricing';
+import { TABLE_ACCEPT } from '@/lib/tabular';
+
+const price = (v: number | null) => (v === null ? '—' : v.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }));
+const pctText = (v: number) => v.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) + '%';
 
 /**
- * Упаковка товаров для заказа в коробках и паллетах и итогов в кг и м³.
- * Вложение в коробку и вес приходят из 1С; коробок на паллете и объём коробки заполняются здесь.
+ * Ассортимент и цены: базовая цена завода (БЦЗ) и цены по каналам сбыта на выбранную дату.
+ * Видят только сотрудники фабрики. Цены 1С не меняются — у каналов, связанных с типом цен 1С, видно расхождение.
  */
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+export default async function PricesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const user = await requireManager();
   const sql = db();
-  const q = (sp.q ?? '').trim();
-  const onlyEmpty = sp.empty === '1';
-  const products = await sql`
-    select id, sku, name, group_name, unit, pack_qty, weight_gross, weight_net, boxes_per_pallet, box_volume_m3, is_new
-    from products
-    where tenant_id = ${user.tenant_id} and active
-      ${q ? sql`and (name ilike ${'%' + q + '%'} or sku ilike ${'%' + q + '%'})` : sql``}
-      ${onlyEmpty ? sql`and (boxes_per_pallet is null or box_volume_m3 is null)` : sql``}
-    order by group_name nulls last, name
-    limit 300`;
-  const [stat] = await sql`
-    select count(*)::int as n,
-           count(*) filter (where boxes_per_pallet is not null and box_volume_m3 is not null)::int as full
-    from products where tenant_id = ${user.tenant_id} and active`;
-  const settings = await getOrderSettings(sql, user.tenant_id);
-  const back = '/manager/products' + (q || onlyEmpty ? `?${new URLSearchParams({ ...(q ? { q } : {}), ...(onlyEmpty ? { empty: '1' } : {}) })}` : '');
+  const today = todayKz();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.date ?? '') ? sp.date! : today;
+  const edit = sp.edit === '1';
+  const showInactive = sp.all === '1';
+  const q = (sp.q ?? '').trim().toLowerCase();
+
+  const channels = await loadChannels(sql, user.tenant_id);
+  const all = await loadMatrix(sql, user.tenant_id, date, channels, showInactive || edit);
+  const rows = q ? all.filter((r) => r.name.toLowerCase().includes(q)) : all;
+  const log = await recentPricingLog(sql, user.tenant_id, 12);
+  const unlinked = all.filter((r) => r.active && !r.product_id).length;
+  const params = (extra: Record<string, string>) => {
+    const p = new URLSearchParams({ ...(date !== today ? { date } : {}), ...(q ? { q: sp.q!.trim() } : {}), ...(showInactive ? { all: '1' } : {}), ...extra });
+    const s = p.toString();
+    return '/manager/products' + (s ? `?${s}` : '');
+  };
+  const back = params(edit ? { edit: '1' } : {});
+
+  const sums = channels.map((c) => ({ c, s: channelSums(c.items) }));
 
   return (
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Товары, упаковка и новинки</h1>
-          <p className="muted" style={{ margin: 0 }}>
-            Клиент заказывает в штуках, коробках или паллетах и видит итог в деньгах, килограммах и кубах.
-            Вложение и вес — из 1С, коробок на паллете и объём коробки — здесь. Заполнено {stat.full} из {stat.n}. «Новинка» — отметка в каталоге клиента; менеджер предлагает новинки при подтверждении заказа.
+          <h1>Ассортимент и цены</h1>
+          <p className="muted" style={{ margin: 0, maxWidth: 820 }}>
+            Базовая цена завода (БЦЗ) — минимум, ниже которого завод не продаёт. Цена канала = БЦЗ × (1 + надбавки) ÷ (1 − заложенные %):
+            расходы канала закладываются в цену обратным счётом, поэтому после них завод получает не меньше БЦЗ с надбавками.
+            Статьи каналов — во вкладке <Link href="/manager/products/channels">«Каналы и расчёт цены»</Link>. Раздел видят только сотрудники фабрики.
           </p>
         </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
 
-      <form action={managerOrderSettings} className="card row" style={{ gap: 12, alignItems: 'end' }}>
-        <label className="field">Целевой запас у клиента, дней
-          <input name="stock_cover_days" type="number" min={7} max={120} defaultValue={settings.stock_cover_days} style={{ width: 120 }} />
-        </label>
-        <button className="btn">Сохранить</button>
-        <span className="small muted" style={{ flex: 1, minWidth: 260 }}>
-          Для заказа «по остаткам»: предложение = средние продажи клиента в день (его закупки за 90 дней) × запас − остаток, вверх до целой коробки.
-        </span>
-      </form>
-
       <form className="row" method="get">
-        <input name="q" defaultValue={q} placeholder="Название или артикул" style={{ minWidth: 260 }} />
-        <label className="row small" style={{ gap: 6 }}><input type="checkbox" name="empty" value="1" defaultChecked={onlyEmpty} /> только незаполненные</label>
-        <button className="btn">Найти</button>
-        {(q || onlyEmpty) && <Link href="/manager/products" className="small">сбросить</Link>}
+        <label className="row small" style={{ gap: 6 }}>Цены на
+          <input type="date" name="date" defaultValue={date} />
+        </label>
+        <input name="q" defaultValue={sp.q ?? ''} placeholder="Наименование" style={{ minWidth: 220 }} />
+        <label className="row small" style={{ gap: 6 }}><input type="checkbox" name="all" value="1" defaultChecked={showInactive} /> с выведенными</label>
+        <button className="btn">Показать</button>
+        {(date !== today || q || showInactive) && <Link href="/manager/products" className="small">сбросить</Link>}
+        <span style={{ flex: 1 }} />
+        {all.length > 0 && (edit
+          ? <Link className="btn" href={params({})}>Закончить правку</Link>
+          : <Link className="btn primary" href={params({ edit: '1' })}>Изменить базовые цены</Link>)}
       </form>
 
-      <form action={managerPackaging} className="card flush">
+      {all.length > 0 && unlinked > 0 && (
+        <div className="alert info row" style={{ justifyContent: 'space-between' }}>
+          <span>Не связано с номенклатурой 1С: {unlinked} из {all.filter((r) => r.active).length}. Связь нужна, чтобы сверять цены с 1С; ищется по точному названию.</span>
+          <form action={matchPriceItems}><button className="btn small">Связать по названию</button></form>
+        </div>
+      )}
+
+      <form action={updateBasePrices} className="card flush">
         <input type="hidden" name="back" value={back} />
-        {products.length === 0 ? <Empty>Товаров нет — они приходят из 1С.</Empty> : (
+        {rows.length === 0 ? (
+          <Empty>{all.length === 0 ? 'Ассортимент пуст — загрузите прайс-лист ниже или добавьте позицию.' : 'Ничего не найдено.'}</Empty>
+        ) : (
           <div className="table-wrap">
-            <table className="data">
+            <table className="data prices">
               <thead>
                 <tr>
-                  <th>Товар</th>
-                  <th className="num">Вложение (1С)</th>
-                  <th className="num hide-sm">Вес брутто (1С)</th>
-                  <th className="num">Коробок на паллете</th>
-                  <th className="num">Объём коробки, м³</th>
-                  <th className="num">Новинка</th>
+                  <th rowSpan={2}>№</th>
+                  <th rowSpan={2}>Наименование</th>
+                  <th rowSpan={2} className="hide-sm">Ед.</th>
+                  <th rowSpan={2} className="num">БЦЗ, ₸</th>
+                  {sums.map(({ c, s }) => (
+                    <th key={c.id} colSpan={s.invoice > 0 ? 2 : 1} className="num ch-head" title={c.name}>
+                      <Link href={`/manager/products/channels/${c.id}`}>{c.code}</Link>
+                      <div className="small muted" style={{ fontWeight: 400 }}>
+                        {s.markup > 0 && `+${pctText(s.markup)} `}{s.share > 0 && `÷ ${pctText(s.share)}`}
+                      </div>
+                    </th>
+                  ))}
+                  {edit && <th rowSpan={2} />}
+                </tr>
+                <tr>
+                  {sums.map(({ c, s }) => s.invoice > 0
+                    ? [<th key={c.id + 'l'} className="num small">прайс</th>, <th key={c.id + 'i'} className="num small">в накл. −{pctText(s.invoice)}</th>]
+                    : <th key={c.id + 'l'} className="num small">прайс</th>)}
                 </tr>
               </thead>
               <tbody>
-                {products.map((p) => (
-                  <tr key={p.id}>
-                    <td>{p.name}<div className="small muted">{[p.sku && `арт. ${p.sku}`, p.group_name].filter(Boolean).join(' · ')}</div></td>
-                    <td className="num">{p.pack_qty ? `${fmtQty(String(p.pack_qty))} ${p.unit}` : <span className="badge warn">нет</span>}</td>
-                    <td className="num hide-sm">{p.weight_gross ?? p.weight_net ? `${fmtQty(String(p.weight_gross ?? p.weight_net))} кг` : <span className="badge warn">нет</span>}</td>
-                    <td className="num"><input className="qty" name={`pal_${p.id}`} inputMode="numeric" defaultValue={p.boxes_per_pallet ?? ''} aria-label={`Коробок на паллете: ${p.name}`} /></td>
-                    <td className="num"><input className="qty" name={`vol_${p.id}`} inputMode="decimal" defaultValue={p.box_volume_m3 === null ? '' : fmtQty(String(p.box_volume_m3)).replace(/\s/g, '').replace(',', '.')} aria-label={`Объём коробки: ${p.name}`} /></td>
-                    <td className="num"><input type="checkbox" name={`new_${p.id}`} defaultChecked={p.is_new} aria-label={`Новинка: ${p.name}`} /></td>
+                {rows.map((r, n) => (
+                  <tr key={r.id} className={r.active ? undefined : 'muted'}>
+                    <td className="muted small">{n + 1}</td>
+                    <td className="name">
+                      {r.name}
+                      {!r.active && <> <span className="badge">выведена</span></>}
+                      {r.active && !r.product_id && <> <span className="badge warn" title="Нет товара с таким названием в справочнике 1С">нет в 1С</span></>}
+                      {r.next_base !== null && <div className="small muted">с {fmtDate(r.next_from)}: БЦЗ {price(r.next_base)} ₸</div>}
+                    </td>
+                    <td className="hide-sm muted">{r.unit}</td>
+                    <td className="num">
+                      {edit
+                        ? <input className="qty" name={`base_${r.id}`} inputMode="decimal" defaultValue={r.base ?? ''} aria-label={`БЦЗ: ${r.name}`} style={{ width: 90 }} />
+                        : <strong>{price(r.base)}</strong>}
+                    </td>
+                    {sums.map(({ c, s }) => {
+                      const p = r.base === null ? null : channelPrice(r.base, c.items, c.round_to);
+                      const onec = r.onec[c.id];
+                      const shown = p ? (s.invoice > 0 ? p.invoice : p.list) : null;
+                      const diff = onec !== null && onec !== undefined && shown !== null && Math.abs(onec - shown) > Math.max(0.01, shown * 0.005);
+                      const cell = (v: number | null, key: string, compare: boolean) => (
+                        <td key={key} className="num">
+                          {price(v)}
+                          {compare && diff && <div className="small" style={{ color: 'var(--warn)' }} title={`Цена в 1С по типу «${c.price_type_name}»`}>1С: {price(onec!)}</div>}
+                        </td>
+                      );
+                      return s.invoice > 0
+                        ? [cell(p?.list ?? null, c.id + 'l', false), cell(p?.invoice ?? null, c.id + 'i', true)]
+                        : cell(p?.list ?? null, c.id + 'l', true);
+                    })}
+                    {edit && (
+                      <td>
+                        <button className="btn small" formAction={togglePriceItem} name="toggle" value={`${r.id}:${r.active ? 0 : 1}`}>
+                          {r.active ? 'Вывести' : 'Вернуть'}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        {products.length > 0 && (
+        {edit && rows.length > 0 && (
           <div className="row" style={{ padding: 16, borderTop: '1px solid var(--line)' }}>
-            <button className="btn primary">Сохранить</button>
-            {products.length === 300 && <span className="small muted">Показаны первые 300 — уточните поиск.</span>}
+            <label className="row small" style={{ gap: 6 }}>Новые цены действуют с
+              <input type="date" name="valid_from" required defaultValue={today} />
+            </label>
+            <button className="btn primary">Сохранить изменения</button>
+            <span className="small muted">Сохраняются только изменённые цены; прежние остаются в истории. Цены каналов пересчитаются сами.</span>
           </div>
         )}
       </form>
+      {channels.some((c) => c.price_type_id) && (
+        <p className="small muted" style={{ margin: 0 }}>
+          «1С: …» под ценой — у канала есть связанный тип цен 1С, и цена в 1С отличается от расчёта больше чем на 0,5%. Портал цены в 1С не меняет.
+        </p>
+      )}
+
+      <div className="grid-2" style={{ display: 'grid', gap: 20, gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
+        <section className="card">
+          <h2>Загрузить прайс-лист</h2>
+          <form action={uploadPriceList} className="stack" style={{ gap: 12 }}>
+            <label className="field">Файл Excel (.xlsx) или CSV
+              <input type="file" name="file" accept={TABLE_ACCEPT} required />
+            </label>
+            <label className="field">Цены действуют с
+              <input type="date" name="valid_from" required defaultValue={today} />
+            </label>
+            <div><button className="btn primary">Загрузить</button></div>
+          </form>
+          <p className="small muted" style={{ margin: '12px 0 0' }}>
+            Нужны колонки «Наименование» и «Базовая цена завода (БЦЗ)», «Ед. изм.» — по желанию; таблица ищется на любом листе.
+            Новые названия добавляются в ассортимент, изменившиеся цены сохраняются с датой, порядок строк — как в файле.
+            Цены каналов из файла не читаются: их считает портал по статьям каналов.
+          </p>
+        </section>
+
+        <section className="card">
+          <h2>Добавить позицию</h2>
+          <form action={createPriceItem} className="stack" style={{ gap: 12 }}>
+            <input type="hidden" name="back" value={back} />
+            <label className="field">Наименование (как в 1С)
+              <input name="name" required />
+            </label>
+            <div className="row">
+              <label className="field">Ед. изм.
+                <select name="unit" defaultValue="шт"><option>шт</option><option>кг</option><option>кор</option></select>
+              </label>
+              <label className="field">БЦЗ, ₸
+                <input name="price" inputMode="decimal" required style={{ width: 120 }} />
+              </label>
+              <label className="field">Действует с
+                <input type="date" name="valid_from" required defaultValue={today} />
+              </label>
+            </div>
+            <div><button className="btn">Добавить</button></div>
+          </form>
+        </section>
+      </div>
+
+      <section className="card flush">
+        <h2>Последние изменения</h2>
+        {log.length === 0 ? <Empty>Изменений пока не было.</Empty> : (
+          <div className="table-wrap"><table className="data">
+            <tbody>
+              {log.map((l, i) => (
+                <tr key={i}>
+                  <td className="small muted" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(l.created_at)}</td>
+                  <td>{l.summary}</td>
+                  <td className="small muted hide-sm">{l.full_name ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        )}
+        <p className="small muted" style={{ padding: '0 20px 16px', margin: 0 }}>Журнал — основа будущих уведомлений партнёров об изменении цен.</p>
+      </section>
     </div>
   );
 }

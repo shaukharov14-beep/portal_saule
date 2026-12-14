@@ -13,6 +13,8 @@ for (const m of ['0001_init.sql', '0002_portal.sql', '0003_profile.sql', '0004_a
   await db.exec(readFileSync(new URL(`../db/migrations/${m}`, import.meta.url), 'utf8'));
 }
 const { rows } = await db.query(`insert into tenants (name) values ('КФ «Сауле»') returning id`);
+// 0009 заполняет каналы цен для существующих арендаторов — поэтому после создания арендатора.
+await db.exec(readFileSync(new URL('../db/migrations/0009_pricing.sql', import.meta.url), 'utf8'));
 await db.query(`insert into integration_tokens (tenant_id, name, token_hash) values ($1, 'local', $2)`, [
   rows[0].id,
   createHash('sha256').update(TOKEN).digest('hex'),

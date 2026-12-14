@@ -460,3 +460,19 @@ a.todo-link:hover { border-color: var(--warn); }
 .spec .no-print .card { background: #fafafa; }
 .seal-preview { height: 110px; border: 1px dashed var(--line, #ccc); border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
 .seal-preview img { max-height: 100px; max-width: 90%; }
+
+/* Товары: цены по каналам и редактор канала */
+table.data.prices th.ch-head { border-left: 1px solid var(--line); }
+table.data.prices th.ch-head a { color: inherit; }
+.channel-editor { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); align-items: start; }
+.channel-editor table.data td { padding-left: 6px; padding-right: 6px; }
+.channel-editor table.data th { padding-left: 6px; padding-right: 6px; }
+table.data.prices td.name { min-width: 260px; }
+table.data td.channel-name { min-width: 340px; }
+@media (max-width: 1100px) { .channel-editor { grid-template-columns: 1fr; } }
+.calc-preview { background: var(--bg); }
+.calc-lines { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+.calc-lines td { padding: 4px 0; vertical-align: top; }
+.calc-lines td.num { padding-left: 12px; }
+.calc-lines tr.muted td { color: var(--ink-3); font-size: 13px; }
+.calc-lines tr.total td { font-weight: 600; border-top: 1px solid var(--line); padding-top: 6px; }

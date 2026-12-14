@@ -49,3 +49,15 @@ export function ContractGate({ hasContract, children }: { hasContract: boolean; 
     </div>
   );
 }
+
+/** Переключатель подразделов (сегменты). exact — пункт активен только на своём адресе, иначе и на вложенных. */
+export function NavSeg({ items, label }: { items: { href: string; label: string; exact?: boolean }[]; label: string }) {
+  const path = usePathname();
+  return (
+    <nav className="seg" aria-label={label}>
+      {items.map((i) => (
+        <Link key={i.href} href={i.href} aria-current={(i.exact ? path === i.href : under(path, i.href)) ? 'page' : undefined}>{i.label}</Link>
+      ))}
+    </nav>
+  );
+}

@@ -51,6 +51,15 @@ await step('неверный токен → 401', async () => {
   assert.equal(r.status, 401);
 });
 
+// Контрагент и товар, созданные из отчёта 1С о реализации до обмена (история продаж).
+const [{ id: tenant0 }] = await sql`select id from tenants limit 1`;
+const [reportCp] = await sql`
+  insert into counterparties (tenant_id, guid_1c, name, channel)
+  values (${tenant0}, 'report:тоо дистрибьютор алматы', 'ТОО «Дистрибьютор Алматы»', 'Дистрибьюторы') returning id`;
+const [reportProd] = await sql`
+  insert into products (tenant_id, guid_1c, name, unit, weight_net)
+  values (${tenant0}, 'report:печенье овсяное 400 г', 'Печенье овсяное 400 г', 'шт', 0.4) returning id`;
+
 await step('контрагенты: 2 приняты, 1 отклонён валидацией', async () => {
   const r = await post('/counterparties', [
     { guid: g.cpKz, name: 'ТОО «Дистрибьютор Алматы»', bin: '123456789012', country: 'Казахстан' },
@@ -60,6 +69,14 @@ await step('контрагенты: 2 приняты, 1 отклонён вал�
   assert.deepEqual(r.body.accepted, [g.cpKz, g.cpExp]);
   assert.equal(r.body.rejected[0].key, 'cp-bad');
   assert.equal(r.body.rejected[0].code, 'validation_error');
+});
+
+await step('контрагент из отчёта 1С получил настоящий GUID, дубля нет', async () => {
+  const rows = await sql`select id, guid_1c, channel from counterparties where name = 'ТОО «Дистрибьютор Алматы»'`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, reportCp.id);
+  assert.equal(rows[0].guid_1c, g.cpKz);
+  assert.equal(rows[0].channel, 'Дистрибьюторы');
 });
 
 await step('типы цен', async () => {
@@ -108,6 +125,14 @@ await step('повторная выгрузка не плодит дубли', a
   const [c] = await sql`select count(*)::int n, max(name) name from products where guid_1c = ${g.pWaf}`;
   assert.equal(c.n, 1);
   assert.match(c.name, /новая упаковка/);
+});
+
+await step('товар из отчёта 1С получил настоящий GUID, дубля нет', async () => {
+  const rows = await sql`select id, guid_1c, unit from products where name = 'Печенье овсяное 400 г'`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, reportProd.id);
+  assert.equal(rows[0].guid_1c, g.pCook);
+  assert.equal(rows[0].unit, 'кор');
 });
 
 // ───── Портал: клиент оформил заказ, менеджер подтвердил (имитация, интерфейс ещё не готов) ─────

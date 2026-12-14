@@ -8,6 +8,8 @@ import { PortalError } from '@/lib/portal/orders';
 import {
   addExpense, clearHistoryYear, importCosts, importHistory, removeExpense, saveSettings, setExpenseStatus, type ImportResult,
 } from '@/lib/portal/analytics';
+import { importSalesReport, mergeCounterparty, setSalesExcluded } from '@/lib/portal/salesreport';
+import { MONTHS_SHORT } from '@/lib/fmt';
 
 async function run(back: string, fn: () => Promise<string>) {
   let ok: string;
@@ -36,6 +38,46 @@ export async function uploadCosts(form: FormData) {
 export async function uploadHistory(form: FormData) {
   const u = await requireManager();
   await run('/manager/history', async () => report(await importHistory(db(), u, form), 'строк «контрагент × месяц»'));
+}
+
+const monthLabel = (m: string) => `${MONTHS_SHORT[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const money = (x: number) => `${Math.round(x).toLocaleString('ru-RU').replace(/\u00a0/g, ' ')} ₸`;
+
+export async function uploadSalesReport(form: FormData) {
+  const u = await requireManager();
+  await run('/manager/history', async () => {
+    const r = await importSalesReport(db(), u, form);
+    const parts = [
+      `Отчёт загружен: ${monthLabel(r.months[0])} – ${monthLabel(r.months[r.months.length - 1])}, ${r.lines} строк, ${Math.round(r.kg / 100) / 10} т, ${money(r.amount)} с НДС.`,
+    ];
+    if (r.newCounterparties.length) parts.push(`Новых контрагентов: ${r.newCounterparties.length}.`);
+    if (r.newProducts) parts.push(`Новых товаров: ${r.newProducts}.`);
+    if (r.excluded.length) parts.push(`Не учтены (исключены из анализа): ${r.excluded.map((e) => e.name).join(', ')}.`);
+    if (r.noCoef.length) {
+      const sum = r.noCoef.reduce((s, x) => s + x.amount, 0);
+      parts.push(`Без коэффициента в кг пропущено позиций: ${r.noCoef.length} на ${money(sum)}.`);
+    }
+    return parts.join(' ');
+  });
+}
+
+export async function toggleSalesExcluded(form: FormData) {
+  const u = await requireManager();
+  const exclude = form.get('exclude') === '1';
+  await run(safeBack(form.get('back'), '/manager/history'), async () => {
+    const name = await setSalesExcluded(db(), u, String(form.get('id') ?? ''), exclude);
+    return exclude
+      ? `«${name}» не учитывается в анализе продаж, его продажи из отчётов удалены`
+      : `«${name}» снова учитывается: загрузите отчёт 1С ещё раз, чтобы вернуть его продажи`;
+  });
+}
+
+export async function mergeCounterparties(form: FormData) {
+  const u = await requireManager();
+  await run(safeBack(form.get('back'), '/manager/history'), async () => {
+    const r = await mergeCounterparty(db(), u, String(form.get('from') ?? ''), String(form.get('into') ?? ''));
+    return `«${r.from}» объединён с «${r.into}»: продажи перенесены, следующие отчёты пойдут туда же`;
+  });
 }
 
 export async function clearHistory(form: FormData) {

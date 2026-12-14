@@ -1,6 +1,7 @@
 // Чтение загруженных таблиц: CSV (разделитель ; , или табуляция) и Excel .xlsx (первый лист).
 // Без сторонних библиотек: .xlsx — это zip с XML внутри.
 import { inflateRawSync } from 'node:zlib';
+import { readXls, XlsError } from './xls';
 
 export type Cell = string | number | null;
 export type Grid = Cell[][];
@@ -14,9 +15,29 @@ export async function readTable(file: File): Promise<Grid> {
   if (file.size === 0) throw new TableError('Файл пустой');
   if (file.size > MAX_BYTES) throw new TableError('Файл больше 4 МБ');
   const buf = Buffer.from(await file.arrayBuffer());
-  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf);
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf).grid;
   if (buf[0] === 0xd0 && buf[1] === 0xcf) throw new TableError('Старый формат .xls не поддерживается: сохраните файл как .xlsx или .csv');
   return parseCsv(decodeText(buf));
+}
+
+export const REPORT_ACCEPT = '.xls,.xlsx';
+
+/**
+ * Отчёт с группировками (как «Отчёт о реализации» 1С): ячейки первого листа и уровень группировки
+ * каждой строки. Читает .xls и .xlsx.
+ */
+export async function readGroupedTable(file: File, maxBytes = 4.4 * 1024 * 1024): Promise<{ grid: Grid; levels: number[] }> {
+  if (file.size === 0) throw new TableError('Файл пустой');
+  if (file.size > maxBytes) throw new TableError(`Файл больше ${Math.floor(maxBytes / 1024 / 1024 * 10) / 10} МБ: выгрузите период частями`);
+  const buf = Buffer.from(await file.arrayBuffer());
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return readXlsx(buf);
+  if (buf[0] === 0xd0 && buf[1] === 0xcf) {
+    try { return readXls(buf); } catch (e) {
+      if (e instanceof XlsError) throw new TableError(e.message);
+      throw new TableError('Не удалось прочитать .xls: сохраните отчёт как .xlsx');
+    }
+  }
+  throw new TableError('Нужен файл Excel (.xls или .xlsx) с группировками строк, как сохраняет 1С');
 }
 
 function decodeText(buf: Buffer): string {
@@ -93,7 +114,7 @@ function colIndex(ref: string): number {
   return n - 1;
 }
 
-function readXlsx(buf: Buffer): Grid {
+function readXlsx(buf: Buffer): { grid: Grid; levels: number[] } {
   const files = unzip(buf);
   const shared = [...(files.get('xl/sharedStrings.xml')?.toString('utf8') ?? '').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => runs(m[1]));
 
@@ -112,8 +133,10 @@ function readXlsx(buf: Buffer): Grid {
   const xml = files.get(sheetPath)!.toString('utf8');
 
   const grid: Grid = [];
+  const levels: number[] = [];
   for (const rm of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const rIdx = Number(rm[1].match(/\br="(\d+)"/)?.[1] ?? grid.length + 1) - 1;
+    levels[rIdx] = Number(rm[1].match(/\boutlineLevel="(\d+)"/)?.[1] ?? 0);
     const row: Cell[] = [];
     for (const cm of rm[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cm[1];
@@ -133,7 +156,7 @@ function readXlsx(buf: Buffer): Grid {
     grid[rIdx] = row;
   }
   for (let i = 0; i < grid.length; i++) if (!grid[i]) grid[i] = [];
-  return grid;
+  return { grid, levels: Array.from({ length: grid.length }, (_, i) => levels[i] ?? 0) };
 }
 
 // ───────── Разбор значений ─────────
@@ -150,6 +173,10 @@ export function toDecimal(c: Cell): string | null {
 export function normName(s: string): string {
   return s.toLowerCase().replace(/ё/g, 'е').replace(/[«»"'“”„`]/g, '').replace(/\s+/g, ' ').trim();
 }
+
+/** Код для контрагентов и товаров, созданных из отчёта 1С до обмена: по нему обмен узнаёт их по наименованию. */
+export const REPORT_GUID_PREFIX = 'report:';
+export const reportGuid = (name: string) => REPORT_GUID_PREFIX + normName(name);
 
 /** Ищет строку заголовков среди первых 15 строк: ту, где нашлись все обязательные колонки. */
 export function findHeader<C extends Record<string, (h: string) => boolean>>(

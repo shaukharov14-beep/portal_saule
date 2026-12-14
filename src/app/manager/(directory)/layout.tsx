@@ -1,6 +1,6 @@
 import { NavTabs } from '@/components/NavLinks';
 
-/** Блок «Справочники»: контрагенты, сотрудники, товары (ассортимент, цены, упаковка), себестоимость, история продаж. */
+/** Блок «Справочники»: контрагенты, сотрудники, товары (ассортимент, цены, упаковка), себестоимость, журнал изменений. */
 export default function DirectoryLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="stack">
@@ -10,7 +10,7 @@ export default function DirectoryLayout({ children }: { children: React.ReactNod
         { href: '/manager/contracts', label: 'Договоры' },
         { href: '/manager/products', label: 'Товары' },
         { href: '/manager/costs', label: 'Себестоимость' },
-        { href: '/manager/history', label: 'История продаж и план' },
+        { href: '/manager/history', label: 'Журнал изменений' },
       ]} />
       <div>{children}</div>
     </div>

@@ -27,7 +27,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
       <div className="stack">
         <div className="page-head"><div><h1>Продажи по ассортименту</h1></div></div>
         <section className="card">
-          <Empty>Истории продаж по товарам пока нет. Загрузите «Отчёт о реализации товаров» из 1С в разделе <Link href="/manager/history">Справочники → История продаж</Link>.</Empty>
+          <Empty>Истории продаж по товарам пока нет. Загрузите «Отчёт о реализации товаров» из 1С в разделе <Link href="/manager/reports/data">Отчёты → Данные и план</Link>.</Empty>
         </section>
       </div>
     );

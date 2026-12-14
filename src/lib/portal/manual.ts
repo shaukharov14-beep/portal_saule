@@ -305,9 +305,9 @@ export async function createPortalContract(sql: Sql, user: Actor, form: FormData
 
   const [c] = await sql`
     insert into contracts (tenant_id, guid_1c, counterparty_id, number, contract_date, currency, price_type_id,
-                           payment_delay_days, credit_limit, active)
+                           payment_delay_days, credit_limit, active, updated_by)
     values (${user.tenant_id}, ${`portal:${crypto.randomUUID()}`}, ${counterpartyId}, ${number}, ${date}, ${currency},
-            ${priceTypeId}, ${Number(delayRaw)}, ${limit}, true)
+            ${priceTypeId}, ${Number(delayRaw)}, ${limit}, true, ${user.user_id})
     returning id`;
   return c.id as string;
 }
@@ -320,7 +320,7 @@ export async function updatePortalContract(sql: Sql, user: Actor, form: FormData
   if (!c) throw new PortalError('Договор не найден');
   if (!String(c.guid_1c).startsWith('portal:')) throw new PortalError('Договор пришёл из 1С — меняйте его в 1С');
   if (form.get('close') === '1') {
-    await sql`update contracts set active = false, updated_at = now() where id = ${id}`;
+    await sql`update contracts set active = false, updated_by = ${user.user_id}, updated_at = now() where id = ${id}`;
     return;
   }
   const priceTypeId = text(form, 'price_type_id', 36);
@@ -331,7 +331,7 @@ export async function updatePortalContract(sql: Sql, user: Actor, form: FormData
   if (!/^\d{1,4}$/.test(delayRaw)) throw new PortalError('Отсрочка — целое число дней');
   const limit = amountField(form, 'credit_limit', 'кредитный лимит', { allowZero: true, optional: true });
   await sql`
-    update contracts set price_type_id = ${priceTypeId}, payment_delay_days = ${Number(delayRaw)}, credit_limit = ${limit}, updated_at = now()
+    update contracts set price_type_id = ${priceTypeId}, payment_delay_days = ${Number(delayRaw)}, credit_limit = ${limit}, updated_by = ${user.user_id}, updated_at = now()
     where id = ${id}`;
 }
 

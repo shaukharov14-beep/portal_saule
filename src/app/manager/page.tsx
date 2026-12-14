@@ -175,9 +175,9 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
             {t.yoy !== null && <> и <strong>{pctSigned(t.yoy)}</strong> к тому же периоду {year - 1}</>}.
             {through > 1 && lmPct !== null && <> В {MONTHS_PREP[through - 1]} выполнено <strong className={tone(lmPct, 0.95, 0.8)}>{pct(lmPct)}</strong> месячного плана{partial < 1 ? ' (на сегодня)' : ''}.</>}
           </p>
-        ) : <p className="lead muted">Продаж за {year} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/history">истории продаж</Link>.</p>}
+        ) : <p className="lead muted">Продаж за {year} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/reports/data">истории продаж</Link>.</p>}
         <p className="small muted">
-          План — факт того же периода {year - 1} года +<Link href="/manager/history">{num(g, g % 1 ? 1 : 0)}%</Link>. Выручка — с НДС, в тенге; маржа и рентабельность — без НДС. <a href="#how">Как считается</a>
+          План — факт того же периода {year - 1} года +<Link href="/manager/reports/data">{num(g, g % 1 ? 1 : 0)}%</Link>. Выручка — с НДС, в тенге; маржа и рентабельность — без НДС. <a href="#how">Как считается</a>
         </p>
       </header>
 
@@ -373,7 +373,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
       <section className="dash-sec" id="sellin" aria-labelledby="sellin-h">
         <div className="sec-head"><h2 id="sellin-h">Sell-in: план и факт по месяцам, т</h2></div>
         <div className="card">
-          {d.months.every((x) => !x.fact && !x.base) ? <Empty>Продаж за {year} и {year - 1} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/history">истории продаж</Link>.</Empty>
+          {d.months.every((x) => !x.fact && !x.base) ? <Empty>Продаж за {year} и {year - 1} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/reports/data">истории продаж</Link>.</Empty>
             : <SalesChart months={d.months} year={year} partialMonth={partial < 1 ? curMonth : undefined} />}
         </div>
         <div className="card flush">
@@ -596,10 +596,10 @@ const fmtIso = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d))
 
 function Quality({ q, noBase, year }: { q: { no_weight: number; no_cost: number; no_rate: number; from_history: boolean; history_base_rows: number; hist_no_amount: number }; noBase: boolean; year: number }) {
   const items: React.ReactNode[] = [];
-  if (noBase) items.push(<>Нет продаж за {year - 1} год — план нулевой. <Link href="/manager/history">Загрузите историю продаж</Link>.</>);
+  if (noBase) items.push(<>Нет продаж за {year - 1} год — план нулевой. <Link href="/manager/reports/data">Загрузите историю продаж</Link>.</>);
   if (q.no_cost) items.push(<>В продажах {q.no_cost} товаров без себестоимости — <Link href="/manager/costs">загрузите файл себестоимости</Link>.</>);
   if (q.no_weight) items.push(<>{q.no_weight} проданных товаров без веса нетто в 1С — их продажи не попадают в тонны.</>);
-  if (q.hist_no_amount) items.push(<>В загруженной истории за {year} год без сумм: {q.hist_no_amount} строк «контрагент × месяц» — выручка и прибыль за эти месяцы не посчитаны. <Link href="/manager/history">Загрузите историю с колонкой «Сумма»</Link>.</>);
+  if (q.hist_no_amount) items.push(<>В загруженной истории за {year} год без сумм: {q.hist_no_amount} строк «контрагент × месяц» — выручка и прибыль за эти месяцы не посчитаны. <Link href="/manager/reports/data">Загрузите историю с колонкой «Сумма»</Link>.</>);
   if (q.no_rate) items.push(<>Строк реализаций без курса валюты из 1С: {q.no_rate} — их выручка не учтена.</>);
   if (items.length === 0) return null;
   return (

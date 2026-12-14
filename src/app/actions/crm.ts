@@ -181,7 +181,7 @@ export async function crmCreateCandidate(form: FormData) {
     where cp.tenant_id = ${u.tenant_id} and not cp.deleted and lower(cp.name) = lower(${name}) and lower(coalesce(a.territory, '')) = lower(${city})`;
   if (dup) redirect(backWith(`/manager/sales/client/${dup.id}`, 'err', `«${name}» в городе ${city} уже есть — открыта его карточка`));
   const [cp] = await sql`
-    insert into counterparties (tenant_id, name, source) values (${u.tenant_id}, ${name}, 'portal') returning id`;
+    insert into counterparties (tenant_id, name, source, client_since) values (${u.tenant_id}, ${name}, 'portal', null) returning id`;
   await sql`
     insert into crm_accounts (counterparty_id, tenant_id, stage, territory, owner_user_id, contacts, notes, updated_by)
     values (${cp.id}, ${u.tenant_id}, 'lead', ${city}, ${u.user_id}, ${text(form, 'contacts', 1000)}, ${text(form, 'notes', 3000)}, ${u.user_id})`;

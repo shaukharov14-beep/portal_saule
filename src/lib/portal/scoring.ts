@@ -324,7 +324,7 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
       res.updated++;
     } else {
       const [cp] = await sql`
-        insert into counterparties (tenant_id, name, source) values (${user.tenant_id}, ${name.slice(0, 200)}, 'portal') returning id`;
+        insert into counterparties (tenant_id, name, source, client_since) values (${user.tenant_id}, ${name.slice(0, 200)}, 'portal', null) returning id`;
       id = cp.id;
       await sql`
         insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)

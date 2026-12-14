@@ -208,6 +208,8 @@ export async function clearHistoryYear(sql: Sql, user: Actor, year: number) {
   if (!(year >= 2000 && year <= 2100)) throw new PortalError('Год указан с ошибкой');
   await sql`delete from sales_history where tenant_id = ${user.tenant_id}
     and month >= ${`${year}-01-01`} and month < ${`${year + 1}-01-01`}`;
+  await sql`delete from sales_lines where tenant_id = ${user.tenant_id}
+    and month >= ${`${year}-01-01`} and month < ${`${year + 1}-01-01`}`;
 }
 
 // ───────── Маркетинговые затраты ─────────
@@ -271,13 +273,17 @@ const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 const iso = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}-01`;
 const nextMonth = (y: number, m: number) => (m === 12 ? iso(y + 1, 1) : iso(y, m + 1));
 
-/** Продажи по контрагенту и месяцу: реализации 1С (в тенге, без НДС) с подстановкой загруженной истории. */
+/**
+ * Продажи по контрагенту и месяцу: реализации 1С в тенге с подстановкой загруженной истории.
+ * rev — без НДС (для маржи и рентабельности), rev_vat — с НДС (выручка на дашборде).
+ */
 async function salesByMonth(sql: Sql, tenantId: string, from: string, to: string, vat: boolean) {
   return sql`
     with lines as (
       select d.counterparty_id as cp, date_trunc('month', d.doc_date)::date as m,
              sl.qty * coalesce(p.weight_net, case when lower(p.unit) in ('кг', 'kg') then 1 end) as kg,
              sl.amount * fx.k / (case when ${vat} and d.currency = 'KZT' then 1 + coalesce(p.vat_rate, 0) / 100 else 1 end) as rev,
+             sl.amount * fx.k * (case when not ${vat} and d.currency = 'KZT' then 1 + coalesce(p.vat_rate, 0) / 100 else 1 end) as rev_vat,
              sl.qty * pc.cost as cogs,
              fx.k is null as no_rate
       from documents d
@@ -294,19 +300,20 @@ async function salesByMonth(sql: Sql, tenantId: string, from: string, to: string
       where d.tenant_id = ${tenantId} and d.kind = 'shipment' and not d.deleted and d.counterparty_id is not null
         and d.doc_date >= ${from} and d.doc_date < ${to}
     ), ship as (
-      select cp, m, sum(kg) as kg, sum(rev) as rev,
+      select cp, m, sum(kg) as kg, sum(rev) as rev, sum(rev_vat) as rev_vat,
              sum(rev) filter (where cogs is not null) as rev_costed,
              sum(kg) filter (where cogs is not null) as kg_costed,
              sum(cogs) as cogs,
              count(*) filter (where no_rate) as no_rate
       from lines group by cp, m
     ), hist as (
-      select counterparty_id as cp, month as m, weight_kg, amount_kzt from sales_history
+      select counterparty_id as cp, month as m, weight_kg, amount_kzt, amount_vat from sales_history
       where tenant_id = ${tenantId} and month >= ${from} and month < ${to}
     )
     select coalesce(h.cp, s.cp) as cp, coalesce(h.m, s.m)::text as m,
            coalesce(h.weight_kg, s.kg) as kg,
            case when h.cp is not null then coalesce(h.amount_kzt, s.rev) else s.rev end as rev,
+           case when h.cp is not null then coalesce(h.amount_vat, h.amount_kzt, s.rev_vat) else s.rev_vat end as rev_vat,
            case when h.cp is null then s.rev_costed end as rev_costed,
            case when h.cp is null then s.kg_costed end as kg_costed,
            case when h.cp is null then s.cogs end as cogs,
@@ -329,7 +336,8 @@ async function marketingFor(sql: Sql, tenantId: string, from: string, toIncl: st
 export type CpRow = {
   id: string; name: string;
   kg: number; base_kg: number; plan_kg: number; plan_pct: number | null; growth_kg: number;
-  revenue: number; margin_pct: number | null; gross: number | null; cost_coverage: number | null;
+  /** Выручка с НДС (показывается на дашборде); revenue_net — без НДС, для маржи и рентабельности. */
+  revenue: number; revenue_net: number; margin_pct: number | null; gross: number | null; cost_coverage: number | null;
   mkt_fact: number; profit: number | null; profitability: number | null; roi_fact: number | null;
   base_year_kg: number; plan_year_kg: number; mkt_year: number; roi_plan: number | null;
   /** Казахстан — договоры в тенге, экспорт — в валюте. */
@@ -380,11 +388,11 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
   const base = (m: string) => m >= iso(year - 1, 1) && m < nextMonth(year - 1, through);
   const baseYear = (m: string) => m < iso(year, 1);
 
-  type Acc = { kg: number; base_kg: number; base_year_kg: number; rev: number; rev_costed: number; kg_costed: number; cogs: number; mkt_fact: number; mkt_year: number; last_kg: number; last_rev: number };
+  type Acc = { kg: number; base_kg: number; base_year_kg: number; rev: number; rev_vat: number; rev_costed: number; kg_costed: number; cogs: number; mkt_fact: number; mkt_year: number; last_kg: number; last_rev: number };
   const acc = new Map<string, Acc>();
   const get = (id: string) => {
     let a = acc.get(id);
-    if (!a) acc.set(id, (a = { kg: 0, base_kg: 0, base_year_kg: 0, rev: 0, rev_costed: 0, kg_costed: 0, cogs: 0, mkt_fact: 0, mkt_year: 0, last_kg: 0, last_rev: 0 }));
+    if (!a) acc.set(id, (a = { kg: 0, base_kg: 0, base_year_kg: 0, rev: 0, rev_vat: 0, rev_costed: 0, kg_costed: 0, cogs: 0, mkt_fact: 0, mkt_year: 0, last_kg: 0, last_rev: 0 }));
     return a;
   };
   const months = Array.from({ length: 12 }, (_, i) => ({ m: i + 1, fact: 0, base: 0, plan: 0, revenue: 0, hasFact: false, clients: 0 }));
@@ -404,12 +412,12 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     const kg = n(s.kg);
     const mi = Number(s.m.slice(5, 7)) - 1;
     if (s.m >= iso(year, 1)) {
-      months[mi].fact += kg; months[mi].revenue += n(s.rev); months[mi].hasFact = true;
+      months[mi].fact += kg; months[mi].revenue += n(s.rev_vat); months[mi].hasFact = true;
       if (kg > 0 || n(s.rev) > 0) months[mi].clients += 1;
       kgOf(s.cp).cur[mi] += kg;
-      if (mi === through - 1) { a.last_kg += kg; a.last_rev += n(s.rev); }
+      if (mi === through - 1) { a.last_kg += kg; a.last_rev += n(s.rev_vat); }
       if (cur(s.m)) {
-        a.kg += kg; a.rev += n(s.rev); a.rev_costed += n(s.rev_costed); a.kg_costed += n(s.kg_costed); a.cogs += n(s.cogs);
+        a.kg += kg; a.rev += n(s.rev); a.rev_vat += n(s.rev_vat); a.rev_costed += n(s.rev_costed); a.kg_costed += n(s.kg_costed); a.cogs += n(s.cogs);
         noRate += n(s.no_rate);
         if (s.from_history) fromHistory = true;
         if (s.rev === null) histNoAmount += 1; else kgWithRev += kg;
@@ -432,7 +440,7 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
 
   const rows: CpRow[] = [];
   for (const [id, a] of acc) {
-    if (!a.kg && !a.base_kg && !a.base_year_kg && !a.mkt_year && !a.rev) continue;
+    if (!a.kg && !a.base_kg && !a.base_year_kg && !a.mkt_year && !a.rev && !a.rev_vat) continue;
     const marginPct = a.rev_costed > 0 ? (a.rev_costed - a.cogs) / a.rev_costed : companyMarginPct;
     const mpk = a.kg_costed > 0 ? (a.rev_costed - a.cogs) / a.kg_costed : companyMpk;
     const gross = marginPct === null ? null : a.rev * marginPct;
@@ -443,13 +451,13 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     rows.push({
       id, name: nameOf.get(id) ?? '—',
       kg: a.kg, base_kg: a.base_kg, plan_kg: plan, plan_pct: plan > 0 ? a.kg / plan : null, growth_kg: growth,
-      revenue: a.rev, margin_pct: marginPct, gross, cost_coverage: a.rev > 0 ? a.rev_costed / a.rev : null,
+      revenue: a.rev_vat, revenue_net: a.rev, margin_pct: marginPct, gross, cost_coverage: a.rev > 0 ? a.rev_costed / a.rev : null,
       mkt_fact: a.mkt_fact, profit, profitability: profit !== null && a.rev > 0 ? profit / a.rev : null,
       roi_fact: a.mkt_fact > 0 && mpk !== null ? (growth * mpk - a.mkt_fact) / a.mkt_fact : null,
       base_year_kg: a.base_year_kg, plan_year_kg: planYear, mkt_year: a.mkt_year,
       roi_plan: a.mkt_year > 0 && mpk !== null ? ((planYear - a.base_year_kg) * mpk - a.mkt_year) / a.mkt_year : null,
       segment: exportOf.get(id) ? 'export' : 'kz',
-      mpk, price_kg: a.kg > 0 && a.rev > 0 ? a.rev / a.kg : null,
+      mpk, price_kg: a.kg > 0 && a.rev_vat > 0 ? a.rev_vat / a.kg : null,
       last_kg: a.last_kg, last_rev: a.last_rev,
     });
   }
@@ -458,7 +466,7 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
   const sum = (f: (r: CpRow) => number | null) => rows.reduce((s, r) => s + (f(r) ?? 0), 0);
   const tot = {
     kg: sum((r) => r.kg), base_kg: sum((r) => r.base_kg), plan_kg: sum((r) => r.plan_kg),
-    revenue: sum((r) => r.revenue), gross: sum((r) => r.gross), mkt_fact: sum((r) => r.mkt_fact),
+    revenue: sum((r) => r.revenue), revenue_net: sum((r) => r.revenue_net), gross: sum((r) => r.gross), mkt_fact: sum((r) => r.mkt_fact),
     mkt_year: sum((r) => r.mkt_year), profit: sum((r) => r.profit),
     base_year_kg: sum((r) => r.base_year_kg), plan_year_kg: sum((r) => r.plan_year_kg),
     rev_costed: tRevC, kg_with_rev: kgWithRev,
@@ -469,9 +477,9 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
     plan_pct: tot.plan_kg > 0 ? tot.kg / tot.plan_kg : null,
     yoy: tot.base_kg > 0 ? tot.kg / tot.base_kg - 1 : null,
     // Итоговая маржа — средневзвешенная по выручке маржа контрагентов (как в строках таблицы).
-    margin_pct: tot.revenue > 0 && companyMarginPct !== null ? tot.gross / tot.revenue : companyMarginPct,
-    profitability: tot.revenue > 0 && companyMarginPct !== null ? tot.profit / tot.revenue : null,
-    cost_coverage: tot.revenue > 0 ? tRevC / tot.revenue : null,
+    margin_pct: tot.revenue_net > 0 && companyMarginPct !== null ? tot.gross / tot.revenue_net : companyMarginPct,
+    profitability: tot.revenue_net > 0 && companyMarginPct !== null ? tot.profit / tot.revenue_net : null,
+    cost_coverage: tot.revenue_net > 0 ? tRevC / tot.revenue_net : null,
     roi_fact: tot.mkt_fact > 0 && companyMpk !== null ? (totGrowth * companyMpk - tot.mkt_fact) / tot.mkt_fact : null,
     roi_plan: tot.mkt_year > 0 && companyMpk !== null ? ((tot.plan_year_kg - tot.base_year_kg) * companyMpk - tot.mkt_year) / tot.mkt_year : null,
   };
@@ -493,9 +501,9 @@ export async function dashboardData(sql: Sql, tenantId: string, year: number, th
   const segments = (['kz', 'export'] as const).map((seg) => {
     const rs = rows.filter((r) => r.segment === seg);
     const s = (f: (r: CpRow) => number | null) => rs.reduce((x, r) => x + (f(r) ?? 0), 0);
-    const plan = s((r) => r.plan_kg), kg = s((r) => r.kg), rev = s((r) => r.revenue), gross = s((r) => r.gross);
+    const plan = s((r) => r.plan_kg), kg = s((r) => r.kg), rev = s((r) => r.revenue), revNet = s((r) => r.revenue_net), gross = s((r) => r.gross);
     return { segment: seg, plan_kg: plan, kg, plan_pct: plan > 0 ? kg / plan : null, revenue: rev,
-      share: tot.revenue > 0 ? rev / tot.revenue : null, margin_pct: rev > 0 && companyMarginPct !== null ? gross / rev : null };
+      share: tot.revenue > 0 ? rev / tot.revenue : null, margin_pct: revNet > 0 && companyMarginPct !== null ? gross / revNet : null };
   });
 
   // Мероприятия: прирост к тем же дням прошлого года × маржа на кг клиента, против затрат.

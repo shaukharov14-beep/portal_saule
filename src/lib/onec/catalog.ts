@@ -2,6 +2,19 @@ import { z } from 'zod';
 import type { Tx } from '../db';
 import { currency, guid, isoDate, money, optText } from './http';
 import { idByGuid } from './resolve';
+import { reportGuid } from '../tabular';
+
+/**
+ * Контрагент или товар, созданный из отчёта 1С до обмена (guid «report:<наименование>»), получает настоящий
+ * GUID при первой выгрузке из 1С с тем же наименованием — история продаж остаётся при нём.
+ */
+async function adoptReportRow(tx: Tx, table: 'counterparties' | 'products', tenantId: string, guid: string, name: string) {
+  await tx`
+    update ${tx(table)} set guid_1c = ${guid}
+    where tenant_id = ${tenantId} and guid_1c = ${reportGuid(name)}
+      ${table === 'counterparties' ? tx`and not deleted` : tx``}
+      and not exists (select 1 from ${tx(table)} x where x.tenant_id = ${tenantId} and x.guid_1c = ${guid})`;
+}
 
 // ───────── Контрагенты ─────────
 
@@ -16,6 +29,7 @@ export const counterpartySchema = z.object({
 export type CounterpartyIn = z.infer<typeof counterpartySchema>;
 
 export async function upsertCounterparty(tx: Tx, tenantId: string, c: CounterpartyIn) {
+  await adoptReportRow(tx, 'counterparties', tenantId, c.guid, c.name);
   // Клиент, заведённый на портале, мог попасть в 1С без ответа «created» (завели вручную или ответ потерялся):
   // если GUID ещё не известен, а БИН совпадает ровно с одним клиентом портала без GUID — связываем, а не дублируем.
   const bin = c.bin?.replace(/\D/g, '') || null;
@@ -110,6 +124,7 @@ export const productSchema = z.object({
 export type ProductIn = z.infer<typeof productSchema>;
 
 export async function upsertProduct(tx: Tx, tenantId: string, p: ProductIn) {
+  await adoptReportRow(tx, 'products', tenantId, p.guid, p.name);
   await tx`
     insert into products (tenant_id, guid_1c, sku, name, group_guid_1c, group_name, unit, pack_qty,
                           weight_net, weight_gross, barcode, vat_rate, active)

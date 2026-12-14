@@ -143,61 +143,93 @@ export async function importBasePrices(sql: Sql, user: Actor, form: FormData): P
 
   const products = await productIndex(sql, user.tenant_id);
   const res: PriceImport = { created: 0, changed: 0, same: 0, matched: 0, skipped };
+  // Пакетом, несколькими запросами: на Vercel у функции ограничено время, построчно 71 позиция не успевала.
+  const rows = parsed.map((p, i) => {
+    const key = normName(p.name);
+    const productId = products.get(key) ?? null;
+    if (productId) res.matched++;
+    return { name: p.name, name_norm: key, unit: p.unit, product_id: productId, sort: (i + 1) * 10, price: p.price };
+  });
   await sql.begin(async (tx) => {
-    let sort = 0;
-    for (const p of parsed) {
-      sort += 10;
-      const key = normName(p.name);
-      const productId = products.get(key) ?? null;
-      if (productId) res.matched++;
-      const [item] = await tx`
-        insert into price_items (tenant_id, name, name_norm, unit, product_id, sort)
-        values (${user.tenant_id}, ${p.name}, ${key}, ${p.unit}, ${productId}, ${sort})
-        on conflict (tenant_id, name_norm) do update set
-          name = excluded.name, unit = excluded.unit, sort = excluded.sort, active = true,
-          product_id = coalesce(excluded.product_id, price_items.product_id)
-        returning id, (xmax = 0) as inserted`;
+    const items = await tx`
+      insert into price_items (tenant_id, name, name_norm, unit, product_id, sort)
+      select ${user.tenant_id}, v.name, v.name_norm, v.unit, v.product_id, v.sort
+      from jsonb_to_recordset(${tx.json(rows)}) as v(name text, name_norm text, unit text, product_id uuid, sort int)
+      on conflict (tenant_id, name_norm) do update set
+        name = excluded.name, unit = excluded.unit, sort = excluded.sort, active = true,
+        product_id = coalesce(excluded.product_id, price_items.product_id)
+      returning id, name_norm, (xmax = 0) as inserted`;
+    const byNorm = new Map(items.map((i) => [i.name_norm as string, i]));
+    const current = await currentPrices(tx, items.map((i) => i.id as string), validFrom);
+    const toSave: { item_id: string; price: string }[] = [];
+    for (const r of rows) {
+      const item = byNorm.get(r.name_norm);
+      if (!item) continue;
       if (item.inserted) res.created++;
-      const [cur] = await tx`select price from base_prices where item_id = ${item.id} and valid_from <= ${validFrom} order by valid_from desc limit 1`;
-      if (cur && Math.abs(Number(cur.price) - Number(p.price)) < 0.005) { res.same++; continue; }
+      const cur = current.get(item.id);
+      if (cur !== undefined && Math.abs(cur - Number(r.price)) < 0.005) { res.same++; continue; }
       if (!item.inserted) res.changed++;
-      await tx`
-        insert into base_prices (item_id, valid_from, price, set_by) values (${item.id}, ${validFrom}, ${p.price}, ${user.user_id})
-        on conflict (item_id, valid_from) do update set price = excluded.price, set_by = excluded.set_by, set_at = now()`;
+      toSave.push({ item_id: item.id, price: r.price });
     }
+    await upsertBasePrices(tx, user, toSave, validFrom);
     await log(tx, user, 'import',
       `Загружен прайс-лист «${file.name}»: позиций ${parsed.length}, новых ${res.created}, изменено цен ${res.changed}, с ${fmtDate(validFrom)}`, { from: validFrom });
   });
   return res;
 }
 
+/** Действующая на дату базовая цена по каждой позиции — одним запросом. */
+async function currentPrices(sql: Sql | Tx, ids: string[], date: string): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const rows = await sql`
+    select distinct on (item_id) item_id, price from base_prices
+    where item_id in ${sql(ids)} and valid_from <= ${date}
+    order by item_id, valid_from desc`;
+  return new Map(rows.map((r) => [r.item_id as string, Number(r.price)]));
+}
+
+async function upsertBasePrices(sql: Sql | Tx, user: Actor, rows: { item_id: string; price: string }[], validFrom: string) {
+  if (!rows.length) return;
+  await sql`
+    insert into base_prices (item_id, valid_from, price, set_by)
+    select v.item_id, ${validFrom}::date, v.price, ${user.user_id}
+    from jsonb_to_recordset(${sql.json(rows)}) as v(item_id uuid, price numeric)
+    on conflict (item_id, valid_from) do update set price = excluded.price, set_by = excluded.set_by, set_at = now()`;
+}
+
 /** Правка базовых цен в таблице: сохраняются только изменившиеся, с датой «Действует с». */
 export async function saveBasePrices(sql: Sql, user: Actor, form: FormData): Promise<number> {
   const validFrom = dateOf(form);
-  const changes: { id: string; price: string }[] = [];
+  const changes = new Map<string, string>();
   for (const [k, v] of form.entries()) {
     const m = k.match(/^base_([0-9a-f-]{36})$/i);
     if (!m || typeof v !== 'string' || v.trim() === '') continue;
     const price = toDecimal(v);
     if (price === null || Number(price) < 0) throw new PortalError(`Цена «${v}» — не число`);
-    changes.push({ id: m[1], price: String(Math.round(Number(price) * 100) / 100) });
+    changes.set(m[1].toLowerCase(), String(Math.round(Number(price) * 100) / 100));
   }
-  let n = 0;
-  await sql.begin(async (tx) => {
-    for (const c of changes) {
-      const [item] = await tx`select id, name from price_items where id = ${c.id} and tenant_id = ${user.tenant_id}`;
-      if (!item) continue;
-      const [cur] = await tx`select price from base_prices where item_id = ${c.id} and valid_from <= ${validFrom} order by valid_from desc limit 1`;
-      if (cur && Math.abs(Number(cur.price) - Number(c.price)) < 0.005) continue;
-      await tx`
-        insert into base_prices (item_id, valid_from, price, set_by) values (${c.id}, ${validFrom}, ${c.price}, ${user.user_id})
-        on conflict (item_id, valid_from) do update set price = excluded.price, set_by = excluded.set_by, set_at = now()`;
-      await log(tx, user, 'base_price',
-        `${item.name}: БЦЗ ${cur ? money(Number(cur.price)) : '—'} → ${money(Number(c.price))} ₸ с ${fmtDate(validFrom)}`, { item: c.id, from: validFrom });
-      n++;
+  if (!changes.size) return 0;
+  return sql.begin(async (tx) => {
+    const items = await tx`select id, name from price_items where tenant_id = ${user.tenant_id} and id in ${tx([...changes.keys()])}`;
+    const current = await currentPrices(tx, items.map((i) => i.id as string), validFrom);
+    const toSave: { item_id: string; price: string }[] = [];
+    const lines: { item: string; text: string }[] = [];
+    for (const item of items) {
+      const price = changes.get(item.id)!;
+      const cur = current.get(item.id);
+      if (cur !== undefined && Math.abs(cur - Number(price)) < 0.005) continue;
+      toSave.push({ item_id: item.id, price });
+      lines.push({ item: item.id, text: `${item.name}: БЦЗ ${cur !== undefined ? money(cur) : '—'} → ${money(Number(price))} ₸ с ${fmtDate(validFrom)}` });
     }
+    await upsertBasePrices(tx, user, toSave, validFrom);
+    if (lines.length) {
+      await tx`
+        insert into pricing_log (tenant_id, kind, item_id, summary, valid_from, actor)
+        select ${user.tenant_id}, 'base_price', v.item, v.text, ${validFrom}::date, ${user.user_id}
+        from jsonb_to_recordset(${tx.json(lines)}) as v(item uuid, text text)`;
+    }
+    return lines.length;
   });
-  return n;
 }
 
 export async function addPriceItem(sql: Sql, user: Actor, form: FormData) {
@@ -237,14 +269,13 @@ export async function setItemActive(sql: Sql, user: Actor, id: string, active: b
 export async function rematchProducts(sql: Sql, user: Actor): Promise<number> {
   const products = await productIndex(sql, user.tenant_id);
   const items = await sql`select id, name_norm from price_items where tenant_id = ${user.tenant_id} and product_id is null`;
-  let n = 0;
-  for (const i of items) {
-    const pid = products.get(i.name_norm);
-    if (!pid) continue;
-    await sql`update price_items set product_id = ${pid} where id = ${i.id}`;
-    n++;
-  }
-  return n;
+  const pairs = items.flatMap((i) => (products.has(i.name_norm) ? [{ id: i.id as string, product_id: products.get(i.name_norm)! }] : []));
+  if (!pairs.length) return 0;
+  await sql`
+    update price_items p set product_id = v.product_id
+    from jsonb_to_recordset(${sql.json(pairs)}) as v(id uuid, product_id uuid)
+    where p.id = v.id and p.tenant_id = ${user.tenant_id}`;
+  return pairs.length;
 }
 
 const MAX_ITEMS = 20;

@@ -5,25 +5,33 @@
 -- Кандидаты из distributor_candidates (0009) переносятся в контрагентов, таблица удаляется.
 -- Выполнять после 0009. Схема указана явно (public.), как потребовал SQL Editor Supabase.
 
+-- Можно выполнять повторно: уже сделанные шаги пропускаются.
+
 alter table public.counterparties alter column guid_1c drop not null;   -- уникальность (tenant_id, guid_1c) допускает несколько пустых
-alter table public.counterparties add column source text not null default '1c' check (source in ('1c', 'portal'));
-alter table public.counterparties add column client_since timestamptz;  -- с какого момента клиент; пусто — кандидат
-alter table public.counterparties add column onec_error text;           -- 1С не смогла создать контрагента; менеджер исправляет и повторяет
-alter table public.counterparties add column created_at timestamptz not null default now();
-update public.counterparties set client_since = updated_at where client_since is null;  -- всё, что пришло из 1С, — клиенты
+alter table public.counterparties add column if not exists source text not null default '1c' check (source in ('1c', 'portal'));
+alter table public.counterparties add column if not exists client_since timestamptz;  -- с какого момента клиент; пусто — кандидат
+alter table public.counterparties add column if not exists onec_error text;           -- 1С не смогла создать контрагента; менеджер исправляет и повторяет
+alter table public.counterparties add column if not exists created_at timestamptz not null default now();
+update public.counterparties set client_since = updated_at where client_since is null and source = '1c';  -- всё, что пришло из 1С, — клиенты
+-- Новые записи из 1С и из отчёта о реализации — сразу клиенты; кандидаты портала ставят client_since = null явно.
+alter table public.counterparties alter column client_since set default now();
 
 -- Воронка: этапы кандидата перед этапами клиента.
 alter table public.crm_accounts drop constraint if exists crm_accounts_stage_check;
 alter table public.crm_accounts add constraint crm_accounts_stage_check
   check (stage in ('lead', 'talks', 'monitoring', 'declined', 'onboarding', 'active', 'growth', 'risk', 'pause'));
-alter table public.crm_accounts add column contacts text;   -- ЛПР, телефон, адрес, сайт (п. 10 шаблона оценки)
-alter table public.crm_accounts add column notes text;      -- комментарии и условия работы (п. 11)
+alter table public.crm_accounts add column if not exists contacts text;   -- ЛПР, телефон, адрес, сайт (п. 10 шаблона оценки)
+alter table public.crm_accounts add column if not exists notes text;      -- комментарии и условия работы (п. 11)
 
--- Перенос кандидатов.
-alter table public.counterparties add column tmp_candidate_id uuid;
+-- Перенос кандидатов (только если таблица 0009 ещё есть).
+do $mig$
+begin
+if to_regclass('public.distributor_candidates') is null then return; end if;
 
-insert into public.counterparties (tenant_id, name, source, tmp_candidate_id, created_at, updated_at)
-select tenant_id, name, 'portal', id, created_at, updated_at
+alter table public.counterparties add column if not exists tmp_candidate_id uuid;
+
+insert into public.counterparties (tenant_id, name, source, client_since, tmp_candidate_id, created_at, updated_at)
+select tenant_id, name, 'portal', null, id, created_at, updated_at
 from public.distributor_candidates where counterparty_id is null;
 
 -- Кандидат, уже связанный с контрагентом, сливается с ним.
@@ -56,6 +64,8 @@ on conflict (counterparty_id) do update set business = excluded.business
 
 alter table public.counterparties drop column tmp_candidate_id;
 drop table public.distributor_candidates;
+end
+$mig$;
 
-create index counterparties_onec_pending on public.counterparties (tenant_id)
+create index if not exists counterparties_onec_pending on public.counterparties (tenant_id)
   where guid_1c is null and client_since is not null and not deleted;

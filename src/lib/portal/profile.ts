@@ -10,6 +10,7 @@ export const COMPANY_SECTIONS: { title: string; fields: { key: string; label: st
       { key: 'legal_name', label: 'Полное наименование', hint: 'ТОО «Пример Дистрибьюшн»', wide: true },
       { key: 'bin', label: 'БИН / ИИН / ИНН' },
       { key: 'vat_certificate', label: 'Свидетельство по НДС', hint: 'серия, номер, дата' },
+      { key: 'region', label: 'Регион', hint: 'Жамбылская обл. / Узбекистан, Ташкент — для отчётов фабрики по регионам' },
       { key: 'legal_address', label: 'Юридический адрес', wide: true },
       { key: 'actual_address', label: 'Фактический адрес / адрес склада', wide: true },
       { key: 'company_phone', label: 'Телефон компании' },

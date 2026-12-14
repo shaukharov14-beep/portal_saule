@@ -116,53 +116,89 @@ export type BizField = {
   options?: [string, string][];
 };
 
+// Порядок и состав — по шаблону директора по продажам «Оценка дистрибьюторов РК» (параметры 1–9),
+// по этим ответам портал считает балл дистрибьютора (src/lib/portal/scoring.ts). Ниже — дополнительные
+// сведения для маркетинга (клиентская база, брендирование, штат), в балл не входят.
+// Та же анкета заполняется на кандидата в «Продажи → Подбор».
 export const BUSINESS_SECTIONS: { title: string; note?: string; fields: BizField[] }[] = [
   {
-    title: 'Штат',
+    title: '1. Портфель',
     fields: [
-      { key: 'staff_total', label: 'Сотрудников всего', type: 'int' },
-      { key: 'staff_details', label: 'Должности и количество', type: 'area', wide: true, hint: 'Торговые представители — 8\nСупервайзеры — 2\nВодители-экспедиторы — 5' },
+      { key: 'portfolio', label: 'Товары в портфеле: категории и ключевые бренды', type: 'area', wide: true, hint: 'чай, мороженое, кондитерка, бытовая химия' },
     ],
   },
   {
-    title: 'Доставка',
+    title: '2–4. Команды и торговые представители (ТП)',
+    note: 'Всего ТП считается автоматически — сумма по каналам.',
     fields: [
-      { key: 'vehicles_own', label: 'Машин своих', type: 'int' },
-      { key: 'vehicles_rented', label: 'Машин арендованных', type: 'int' },
+      { key: 'teams', label: 'Количество команд', type: 'int' },
+      { key: 'reps_ka', label: 'ТП на сетях (KA)', type: 'int' },
+      { key: 'reps_bc', label: 'ТП на рознице (BC)', type: 'int' },
+      { key: 'reps_osdo', label: 'ТП на опте (OSDO)', type: 'int' },
+      { key: 'reps_near', label: 'ТП на близкие регионы', type: 'int' },
+      { key: 'reps_far', label: 'ТП на дальние регионы', type: 'int' },
+    ],
+  },
+  {
+    title: '5–6. Покрытие области и ключевые сети (KA)',
+    fields: [
+      { key: 'branches_kind', label: 'Филиалы и опер. склады в малых городах области', type: 'choice', options: [
+        ['', '—'], ['full', 'Да, полноценный филиал'], ['ops', 'Да, опер. склад / кросс-докинг'],
+        ['routes', 'Нет, только выездные маршруты'], ['city', 'Нет, только город']] },
+      { key: 'branches', label: 'Где филиалы и склады', type: 'text', hint: 'Тараз, Шымкент' },
+      { key: 'ka_work', label: 'Работа с ключевыми сетями', type: 'choice', options: [
+        ['', '—'], ['kam', 'Отдельный КАМ / отдел по сетям'], ['all', 'Работают со всеми сетями'],
+        ['partial', 'Работают с частью сетей'], ['none', 'Не работают с сетями']] },
+      { key: 'ka_details', label: 'Как и с какими сетями работают', type: 'text', hint: 'кроме Анвара и Магнума — со всеми' },
+      { key: 'coverage', label: 'Покрытие близлежащих районов', type: 'area', wide: true, hint: 'Какие районы и города обслуживают' },
+    ],
+  },
+  {
+    title: '7–8. Логистика и доставка',
+    note: 'Всего машин считается автоматически.',
+    fields: [
+      { key: 'trucks_city', label: 'Машин: город и сети', type: 'int' },
+      { key: 'trucks_near', label: 'Машин: близкие регионы', type: 'int' },
+      { key: 'trucks_far', label: 'Машин: дальние регионы', type: 'int' },
+      { key: 'delivery_mode', label: 'Принцип доставки', type: 'choice', options: [
+        ['', '—'], ['same_day', 'День в день'], ['next_day', 'На следующий день'], ['every_other', 'Через день'],
+        ['twice_week', '2 раза в неделю'], ['weekly', 'По графику (1 раз в неделю)']] },
       { key: 'vehicle_branding', label: 'Можно нанести рекламу на будки', type: 'choice', options: [['', '—'], ['yes', 'Да'], ['no', 'Нет'], ['partly', 'На часть машин']] },
     ],
   },
   {
+    title: '9. Складские мощности',
+    note: 'Общая площадь считается автоматически.',
+    fields: [
+      { key: 'wh_frozen_m2', label: 'Морозильный (−18 °C), м²', type: 'int' },
+      { key: 'warehouse_cold_m2', label: 'Холодный (0…+6 °C), м²', type: 'int' },
+      { key: 'warehouse_dry_m2', label: 'Тёплый / сухой, м²', type: 'int' },
+      { key: 'warehouse_ownership', label: 'Склад', type: 'choice', options: [['', '—'], ['own', 'Собственный'], ['rented', 'Арендованный'], ['mixed', 'Свой и арендованный']] },
+    ],
+  },
+  {
     title: 'Активная клиентская база',
-    note: 'Количество торговых точек, которые покупают у вас регулярно.',
+    note: 'Количество торговых точек, которые покупают регулярно.',
     fields: [
       { key: 'outlets_modern', label: 'Современная розница (сети)', type: 'int' },
       { key: 'outlets_traditional', label: 'Традиционная розница (магазины у дома)', type: 'int' },
       { key: 'outlets_wholesale', label: 'Оптовый канал (рынки, базары)', type: 'int' },
-      { key: 'coverage', label: 'Покрытие близлежащих районов', type: 'area', wide: true, hint: 'Какие районы и города обслуживаете' },
-      { key: 'branches', label: 'Филиалы или оперативные склады', type: 'area', wide: true },
       { key: 'other_supply', label: 'Другой формат обеспечения продукцией', type: 'text', wide: true, hint: 'субдистрибьюторы, ван-селлинг…' },
     ],
   },
   {
-    title: 'Товары в портфеле',
+    title: 'Штат',
     fields: [
-      { key: 'portfolio', label: 'Бренды и товарные категории', type: 'area', wide: true, hint: 'Бренд — категория, по строке' },
-    ],
-  },
-  {
-    title: 'Склад',
-    fields: [
-      { key: 'warehouse_ownership', label: 'Склад', type: 'choice', options: [['', '—'], ['own', 'Собственный'], ['rented', 'Арендованный'], ['mixed', 'Свой и арендованный']] },
-      { key: 'warehouse_dry_m2', label: 'Площадь сухого склада, м²', type: 'int' },
-      { key: 'warehouse_cold_m2', label: 'Площадь холодного склада, м²', type: 'int', hint: 'если есть' },
+      { key: 'staff_total', label: 'Сотрудников всего', type: 'int' },
+      { key: 'staff_details', label: 'Должности и количество', type: 'area', wide: true, hint: 'Супервайзеры — 2\nВодители-экспедиторы — 5' },
     ],
   },
 ];
 
 export const BUSINESS_FIELDS = BUSINESS_SECTIONS.flatMap((s) => s.fields);
 
-export async function saveBusinessProfile(sql: Sql, user: Actor, counterpartyId: string, form: FormData) {
+/** Ответы анкеты из формы: пустые поля не сохраняются. */
+export function parseBusiness(form: FormData): Record<string, string | number> {
   const out: Record<string, string | number> = {};
   for (const f of BUSINESS_FIELDS) {
     const raw = String(form.get(f.key) ?? '').trim();
@@ -178,6 +214,11 @@ export async function saveBusinessProfile(sql: Sql, user: Actor, counterpartyId:
       out[f.key] = raw.slice(0, f.type === 'area' ? 2000 : 300);
     }
   }
+  return out;
+}
+
+export async function saveBusinessProfile(sql: Sql, user: Actor, counterpartyId: string, form: FormData) {
+  const out = parseBusiness(form);
   await sql`
     insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
     values (${counterpartyId}, ${user.tenant_id}, ${sql.json(out)}, ${user.user_id})

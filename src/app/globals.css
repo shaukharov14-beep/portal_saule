@@ -460,3 +460,14 @@ a.todo-link:hover { border-color: var(--warn); }
 .spec .no-print .card { background: #fafafa; }
 .seal-preview { height: 110px; border: 1px dashed var(--line, #ccc); border-radius: 8px; display: flex; align-items: center; justify-content: center; background: #fff; }
 .seal-preview img { max-height: 100px; max-width: 90%; }
+
+/* ───────── Оценка дистрибьюторов ───────── */
+.score-big { font-size: 34px; font-weight: 700; line-height: 1; }
+.meter { height: 8px; background: var(--accent-soft); border-radius: 4px; overflow: hidden; min-width: 60px; }
+.meter > span { display: block; height: 100%; background: var(--brand-green); }
+.auto-total { padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; background: #fbfaf7; text-align: left; font-weight: 600; }
+table.data.scoring th, table.data.scoring td { padding: 7px 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+table.data.scoring th { font-size: 11.5px; text-transform: none; letter-spacing: 0; white-space: normal; vertical-align: bottom; }
+table.data.scoring .clip { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.data.scoring tr.is-client td { background: #fbfaf7; }
+table.data.scoring .score { font-weight: 700; }

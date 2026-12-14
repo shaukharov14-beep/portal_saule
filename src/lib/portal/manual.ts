@@ -337,13 +337,13 @@ export async function updatePortalContract(sql: Sql, user: Actor, form: FormData
 
 // ───────── Выгрузка заказов для ввода в 1С ─────────
 
-const csvCell = (v: unknown) => {
+export const csvCell = (v: unknown) => {
   const s = v === null || v === undefined ? '' : String(v);
   // Формулы Excel из данных не исполняются: значение, начинающееся с = + - @, экранируется.
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   return /[;"\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
-const decimal = (v: unknown) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
+export const decimal = (v: unknown) => (v === null || v === undefined ? '' : String(v).replace('.', ','));
 
 /** Подтверждённые заказы без счёта — CSV для Excel (разделитель «;», UTF-8 с BOM): строка на позицию. */
 export async function pendingOrdersCsv(sql: Sql, tenantId: string, number?: string): Promise<string> {

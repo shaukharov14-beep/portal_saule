@@ -325,6 +325,7 @@ export async function mergeCandidate(sql: Sql, tenantId: string, userId: string,
           where counterparty_profiles.business = '{}'::jsonb`;
     }
     await tx`update crm_activities set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
+    await tx`update change_log set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
     await tx`update counterparty_files set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
     await tx`update contract_drafts set counterparty_id = ${clientId} where counterparty_id = ${candidateId} and status <> 'signed'`;
     await tx`update profiles set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;

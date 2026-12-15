@@ -2,6 +2,7 @@ import { logout } from '@/app/actions/auth';
 import { chooseContract } from '@/app/actions/client';
 import { ContractGate, NavLinks } from '@/components/NavLinks';
 import { Brand } from '@/components/ui';
+import { OnboardingChecklist } from '@/components/Onboarding';
 import { clientContext } from '@/lib/portal/context';
 
 export default async function ClientLayout({ children }: { children: React.ReactNode }) {
@@ -44,7 +45,7 @@ export default async function ClientLayout({ children }: { children: React.React
         </div>
       </header>
       <main className="page">
-        <ContractGate hasContract={!!contract}>{children}</ContractGate>
+        <ContractGate hasContract={!!contract} gate={contract ? null : <OnboardingChecklist sql={sql} user={user} />}>{children}</ContractGate>
       </main>
     </>
   );

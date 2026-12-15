@@ -33,6 +33,10 @@ export default async function ExchangePage({ searchParams }: { searchParams: Pro
     <div className="stack">
       <div className="page-head">
         <div><h1>Обмен с 1С</h1><p className="muted" style={{ margin: 0 }}>1С сама обращается к порталу каждые 2 минуты. Здесь — что пришло и что не прошло.</p></div>
+        <div className="row">
+          <Link href="/manager/manual/setup" className="btn small">Подключение клиента: цены и договор</Link>
+          <Link href="/manager/manual" className="btn small">1С вручную</Link>
+        </div>
       </div>
 
       <section className="card flush">

@@ -490,3 +490,87 @@ table.data td.channel-name { min-width: 340px; }
 
 .board-col.cand { background: #f3f1ec; border-style: dashed; border-color: #ddd8cd; }
 .board-col.cand.over { border-color: var(--accent); }
+
+/* Ручной обмен с 1С: формы, раскрывающиеся в строке таблицы */
+details.act > summary { list-style: none; display: inline-flex; cursor: pointer; }
+details.act > summary::-webkit-details-marker { display: none; }
+details.act[open] > summary { margin-bottom: 10px; }
+details.act .form-grid { min-width: 260px; }
+
+/* ───────── Отгрузочные документы: инвойс, упаковочный лист, спецификация, CMR, ТТН ───────── */
+.shipdocs { max-width: none; background: #f2f2f2; padding: 16px; margin: 0; font-family: 'Times New Roman', Times, serif; }
+.shipdocs .no-print { max-width: 277mm; margin: 0 auto 16px; font-family: system-ui, sans-serif; }
+.shipdocs .sd { width: 190mm; min-height: 270mm; margin: 0 auto 16px; padding: 12mm; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); box-sizing: border-box; }
+.shipdocs .sd-land { width: 277mm; min-height: 190mm; padding: 8mm; font-size: 11px; }
+.shipdocs .sd-title { text-align: center; font-size: 18px; margin: 0 0 12px; }
+.shipdocs .sd-head { display: grid; gap: 3px; }
+.shipdocs .sd-sign { margin-top: 28px; }
+.shipdocs .sd-right { text-align: right; margin: 0; }
+.shipdocs .sd-center { text-align: center; }
+.shipdocs table { margin-top: 10px; }
+.shipdocs th.num { white-space: normal; }
+.shipdocs .sd-spec td:first-child { width: 34%; }
+.shipdocs .sd-spec .sd-sub th { font-weight: 600; }
+.shipdocs .sd-req { width: 50%; font-size: 12px; }
+.shipdocs .sd-req p { margin: 12px 0 0; }
+/* CMR */
+.cmr { font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
+.cmr-grid { display: grid; grid-template-columns: 1fr 1fr; border-left: 1px solid #222; border-top: 1px solid #222; }
+.cmr-3 { grid-template-columns: 1fr 1fr 1fr; }
+.cmr-box { border-right: 1px solid #222; border-bottom: 1px solid #222; padding: 3px 5px; min-height: 56px; }
+.cmr-wide { grid-column: 1 / -1; }
+.cmr-lbl { font-size: 8px; color: #333; line-height: 1.2; }
+.cmr-lbl b { font-size: 12px; margin-right: 3px; }
+.cmr-val { margin-top: 3px; font-size: 12px; }
+.cmr-title { display: grid; gap: 6px; font-size: 11px; }
+.cmr-no { font-size: 15px; font-weight: 700; }
+.cmr-logo { border: 2px solid #222; border-radius: 50%; padding: 1px 6px; margin-right: 6px; }
+.cmr-tiny { font-size: 8px; color: #333; }
+.cmr-signspace { height: 40px; }
+.shipdocs .cmr-goods { margin: 0; border-left: 1px solid #222; }
+.shipdocs .cmr-goods th { font-size: 8px; font-weight: 400; background: none; text-align: left; }
+.shipdocs .cmr-goods td { height: 90px; font-size: 12px; }
+/* ТТН */
+.ttn { font-family: Arial, Helvetica, sans-serif; }
+.ttn-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.ttn-title { text-align: right; font-size: 13px; }
+.shipdocs .ttn-hdr th { width: 13%; text-align: left; font-weight: 400; background: none; color: #444; }
+.shipdocs .ttn-goods th { font-size: 9px; font-weight: 400; }
+.shipdocs .ttn-goods .ttn-colno th { font-size: 8px; padding: 1px; text-align: center; }
+.shipdocs .ttn-goods td { font-size: 10px; padding: 2px 4px; }
+.shipdocs .ttn-ops th { font-size: 9px; font-weight: 400; }
+.shipdocs .ttn-ops td { height: 18px; }
+.ttn-sec { text-align: center; font-weight: 700; margin-top: 10px; }
+.ttn-signs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 20px; margin-top: 10px; font-size: 10px; }
+.ttn .small { font-size: 8px; color: #555; }
+@page land { size: A4 landscape; margin: 8mm; }
+@media print {
+  html:has(.shipdocs), body:has(.shipdocs) { background: #fff; }
+  .shipdocs { background: none; padding: 0; }
+  .shipdocs .sd { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; break-after: page; }
+  .shipdocs .sd:last-of-type { break-after: auto; }
+  .shipdocs .sd-land { page: land; }
+  .shipdocs tr { break-inside: avoid; }
+}
+
+/* Отчёт по ассортименту: колонки периодов, сворачиваемые как группировка в Excel */
+.seg button { padding: 7px 14px; color: var(--ink-2); font: inherit; font-weight: 500; background: none; border: 0; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { background: var(--bg); }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.pm-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 0 20px 12px; }
+table.data.pm th.pm-q, table.data.pm td.pm-q { background: #f8f6f1; font-weight: 600; border-left: 1px solid var(--line); white-space: nowrap; }
+table.data.pm th.pm-month, table.data.pm td.pm-month { color: var(--ink-2); }
+table.data.pm .pm-name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 200px; }
+table.data.pm th.pm-name { background: #fbfaf7; }
+.pm-toggle { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; vertical-align: -3px; }
+.pm-toggle:hover { border-color: var(--ink-3); color: var(--ink); }
+
+/* Чек-лист подключения клиента */
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.checklist-item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.checklist-item.current { border-color: var(--ink, #222); box-shadow: 0 0 0 1px var(--ink, #222) inset; }
+.checklist-item.done { opacity: .7; }
+.checklist-mark { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 13px; border: 1px solid var(--line); }
+.checklist-item.done .checklist-mark { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.checklist-item.current .checklist-mark { background: var(--ink, #222); color: #fff; border-color: transparent; }

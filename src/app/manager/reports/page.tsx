@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { BarList } from '@/components/BarList';
+import { ProductMonthTable } from '@/components/ProductMonthTable';
 import { Empty } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { kzt, MONTHS_SHORT, num, pct, pctSigned } from '@/lib/fmt';
 import {
-  aggregate, dataSpan, growth, loadAssortment, monthly, NO_CHANNEL, NO_REGION, shiftMonth, val,
-  type Agg, type Dim, type Metric, type Pair,
+  aggregate, dataSpan, growth, loadAssortment, monthly, pairMonths, NO_CHANNEL, NO_REGION, shiftMonth, val,
+  type Agg, type Dim, type Metric, type Pair, type ProductInfo,
 } from '@/lib/portal/assortment';
 
 type SP = Record<string, string | undefined>;
@@ -26,7 +27,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
       <div className="stack">
         <div className="page-head"><div><h1>Продажи по ассортименту</h1></div></div>
         <section className="card">
-          <Empty>Истории продаж по товарам пока нет. Загрузите «Отчёт о реализации товаров» из 1С в разделе <Link href="/manager/history">Справочники → История продаж</Link>.</Empty>
+          <Empty>Истории продаж по товарам пока нет. Загрузите «Отчёт о реализации товаров» из 1С в разделе <Link href="/manager/reports/data">Отчёты → Данные и план</Link>.</Empty>
         </section>
       </div>
     );
@@ -65,6 +66,13 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
     for (const [k, v] of Object.entries({ ...base, ...o })) if (v) q.set(k, v);
     return `/manager/reports?${q}`;
   };
+  const productOptions = [...[...data.products.values()].reduce((m, p) => {
+    const l = m.get(p.category) ?? [];
+    l.push(p);
+    return m.set(p.category, l);
+  }, new Map<string, ProductInfo[]>())]
+    .sort(([a], [b]) => a.localeCompare(b, 'ru'))
+    .map(([c, l]) => [c, l.sort((a, b) => a.name.localeCompare(b.name, 'ru'))] as const);
   const fmtV = (v: number) => (metric === 'kg' ? t(v) : kzt(v));
   const months = monthsBetween(from, to);
   const prevLabel = `${mLabel(shiftMonth(`${from}-01`, -12))} – ${mLabel(shiftMonth(`${to}-01`, -12))}`;
@@ -81,12 +89,13 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
         </div>
       </div>
 
-      <form method="get" className="card form-grid" style={{ alignItems: 'end' }}>
+      <section className="card">
+      <h2>Фильтры</h2>
+      <form method="get" className="form-grid" style={{ alignItems: 'end' }}>
         <input type="hidden" name="view" value={view} />
         <input type="hidden" name="m" value={metric} />
         <input type="hidden" name="dim" value={dim} />
         {sp.cp && <input type="hidden" name="cp" value={sp.cp} />}
-        {sp.product && <input type="hidden" name="product" value={sp.product} />}
         <label className="field">С месяца
           <input type="month" name="from" defaultValue={from} min={span.first.slice(0, 7)} max={last} />
         </label>
@@ -105,8 +114,19 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
             {regions.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
+        <label className="field">Товар
+          <select name="product" defaultValue={sp.product && data.products.has(sp.product) ? sp.product : ''}>
+            <option value="">Все товары</option>
+            {productOptions.map(([cat, list]) => (
+              <optgroup key={cat} label={cat}>
+                {list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </optgroup>
+            ))}
+          </select>
+        </label>
         <div><button className="btn">Показать</button></div>
       </form>
+      </section>
 
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
         <nav className="seg" aria-label="Что показать">
@@ -146,7 +166,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
   );
 
   // ───────── Товары ─────────
-  function Products() {
+  async function Products() {
     const rows = aggregate(pairs, (p) => p.product, (p) => p.cp).filter((a) => a.kg || a.amount || a.pkg || a.pamount)
       .sort((a, b) => val(b, metric) - val(a, metric));
     const cats = aggregate(pairs, (p) => data.products.get(p.product)?.category ?? 'Прочее', (p) => p.product)
@@ -162,39 +182,48 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
         </section>
         <section className="card flush">
           <h2>Товары</h2>
-          <ProductTable rows={rows} scopeTotal={total} clients={activeCps.size} />
+          <ProductMonths rows={rows} />
         </section>
       </>
     );
   }
 
-  function ProductTable({ rows, scopeTotal, clients }: { rows: Agg[]; scopeTotal: number; clients: number }) {
+  async function ProductMonths({ rows }: { rows: Agg[] }) {
     if (!rows.length) return <Empty>Продаж за период нет.</Empty>;
+    const mList = months.map((m) => m.slice(0, 7));
+    const mIdx = new Map(mList.map((m, i) => [m, i]));
+    const byProduct = new Map<string, number[]>();
+    const totalByMonth = mList.map(() => 0);
+    for (const x of await pairMonths(sql, user.tenant_id, `${from}-01`, `${to}-01`)) {
+      const c = data.cps.get(x.cp);
+      if (!c || (fChannel && c.channel !== fChannel) || (fRegion && c.region !== fRegion)) continue;
+      const i = mIdx.get(x.m);
+      if (i === undefined) continue;
+      const v = metric === 'kg' ? x.kg : x.amount;
+      let arr = byProduct.get(x.product);
+      if (!arr) byProduct.set(x.product, (arr = mList.map(() => 0)));
+      arr[i] += v;
+      totalByMonth[i] += v;
+    }
     return (
-      <div className="table-wrap"><table className="data">
-        <thead><tr>
-          <th>#</th><th>Товар</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля</th>
-          <th className="num">К прошлому году</th><th className="num" title="Сколько клиентов покупали товар из всех клиентов с покупками">Клиентов</th><th className="num hide-sm">₸/кг</th>
-        </tr></thead>
-        <tbody>
-          {rows.map((r, i) => {
-            const p = data.products.get(r.key);
-            const g = growth(r, metric);
-            return (
-              <tr key={r.key}>
-                <td className="small muted">{i + 1}</td>
-                <td><Link href={href({ product: r.key, cp: undefined })}>{p?.name ?? '—'}</Link><div className="small muted">{p?.category}</div></td>
-                <td className="num">{t(r.kg)}</td>
-                <td className="num">{kzt(r.amount)}</td>
-                <td className="num">{pct(scopeTotal ? val(r, metric) / scopeTotal : null, 1)}</td>
-                <td className="num" style={{ color: g === null ? undefined : g < -0.1 ? 'var(--bad)' : g > 0.1 ? 'var(--ok)' : undefined }}>{val(r, metric) > 0 && g === null ? 'новый' : pctSigned(g)}</td>
-                <td className="num">{r.n} <span className="small muted">из {clients}</span></td>
-                <td className="num hide-sm">{r.kg > 0 ? num(r.amount / r.kg) : '—'}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table></div>
+      <ProductMonthTable months={mList} metric={metric}
+        rows={rows.map((r) => {
+          const p = data.products.get(r.key);
+          const g = growth(r, metric);
+          return {
+            key: r.key, href: href({ product: r.key, cp: undefined }), name: p?.name ?? '—', category: p?.category ?? '',
+            byMonth: byProduct.get(r.key) ?? mList.map(() => 0),
+            tons: t(r.kg), amount: kzt(r.amount), share: pct(total ? val(r, metric) / total : null, 1),
+            growth: val(r, metric) > 0 && g === null ? 'новый' : pctSigned(g),
+            growthColor: g === null ? undefined : g < -0.1 ? 'var(--bad)' : g > 0.1 ? 'var(--ok)' : undefined,
+            clients: `${r.n} из ${activeCps.size}`, perKg: r.kg > 0 ? num(r.amount / r.kg) : '—',
+          };
+        })}
+        totals={{
+          byMonth: totalByMonth, tons: t(totalKg), amount: kzt(totalAmount), clients: String(activeCps.size),
+          perKg: totalKg > 0 ? num(totalAmount / totalKg) : '—',
+          growth: totalPrev > 0 ? pctSigned(total / totalPrev - 1) : '—',
+        }} />
     );
   }
 

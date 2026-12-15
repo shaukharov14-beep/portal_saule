@@ -16,10 +16,13 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
     <div className="stack">
       <div className="page-head">
         <div><h1>Договоры</h1><p className="muted" style={{ margin: 0 }}>Договор из анкеты клиента: электронная подпись руководителя клиента, затем фабрики; оригинал — отметкой.</p></div>
-        <Link className="btn" href="/manager/contracts/settings">Шаблон и реквизиты фабрики</Link>
+        <div className="row">
+          <a className="btn" href="/manager/contracts/registry.xlsx">Скачать реестр (Excel)</a>
+          <Link className="btn" href="/manager/contracts/settings">Шаблон и реквизиты фабрики</Link>
+        </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
-      {!factory?.sign_file_id && <div className="alert warn">Подпись и печать фабрики не загружены — фабрика не сможет подписать договор. <Link href="/manager/contracts/settings">Загрузить</Link></div>}
+      {!factory?.sign_file_id && <div className="alert warn">Подпись и печать фабрики не загружены — договор будет подписан без картинок подписи и печати. <Link href="/manager/contracts/settings">Загрузить</Link></div>}
       <section className="card flush"><h2>Все договоры</h2><ContractsTable rows={rows as never} showClient /></section>
       <section className="card"><h2>Составить договор</h2><CreateContractForm counterparties={cps as never} /></section>
     </div>

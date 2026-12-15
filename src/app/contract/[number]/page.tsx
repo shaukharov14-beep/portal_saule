@@ -1,11 +1,13 @@
 import { notFound, redirect } from 'next/navigation';
-import { contractCancel, contractOriginal, contractSign } from '@/app/actions/contracts';
+import { contractCancel, contractChannel, contractOriginal, contractSign } from '@/app/actions/contracts';
 import { PrintButton } from '@/components/PrintButton';
 import { Flash } from '@/components/ui';
 import { currentUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDateTime } from '@/lib/money';
 import { CONTRACT_STATUS, imageDataUri, loadDraft } from '@/lib/portal/contracts';
+import { loadChannels } from '@/lib/portal/pricing';
+import { CONTRACT_KINDS, isKind, readTerms, termsShort } from '@/lib/portal/terms';
 
 export const metadata = { title: 'Договор — КФ «Сауле»' };
 
@@ -41,6 +43,9 @@ export default async function ContractPage({ params, searchParams }: { params: P
   const isClient = user.role === 'client';
   const canSign = isClient ? d.status === 'draft' && user.client_role === 'owner' : d.status === 'client_signed';
   const back = isClient ? '/profile/contract' : `/manager/sales/client/${d.counterparty_id}/documents`;
+  const external = d.kind === 'external';
+  const terms = readTerms(d.terms);
+  const channels = !isClient && d.status === 'signed' ? await loadChannels(sql, user.tenant_id) : [];
 
   return (
     <div className="spec">
@@ -59,14 +64,39 @@ export default async function ContractPage({ params, searchParams }: { params: P
         {canSign && (
           <form action={contractSign} className="card stack" style={{ gap: 10 }}>
             <input type="hidden" name="number" value={d.number} />
-            <strong>Подписать договор{isClient ? '' : ' со стороны фабрики'}</strong>
+            <strong>{external ? 'Подтвердить условия сотрудничества' : 'Подписать договор'}{isClient ? '' : ' со стороны фабрики'}</strong>
             <label className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
               <input type="checkbox" name="agree" value="1" required />
-              <span className="small">Я прочитал(а) договор № {d.number} и подписываю его от имени {isClient ? (p?.legal_name ?? d.counterparty_name) : (f?.legal_name ?? tenant?.name)}.
-                К договору будут приложены {isClient ? 'ваши' : 'фабричные'} подпись и печать из профиля, время и подписант фиксируются.</span>
+              <span className="small">{external
+                ? <>Я подтверждаю условия сотрудничества по договору № {d.number} от имени {isClient ? (p?.legal_name ?? d.counterparty_name) : (f?.legal_name ?? tenant?.name)}. Юридическую силу имеет договор, подписанный сторонами вне портала.</>
+                : <>Я прочитал(а) договор № {d.number} и подписываю его от имени {isClient ? (p?.legal_name ?? d.counterparty_name) : (f?.legal_name ?? tenant?.name)}.
+                  К договору будут приложены {isClient ? 'ваши' : 'фабричные'} подпись и печать из профиля, если загружены; время и подписант фиксируются.</>}</span>
             </label>
-            <div><button className="btn primary">Подписать</button></div>
+            <div><button className="btn primary">{external ? 'Подтвердить условия' : 'Подписать'}</button></div>
           </form>
+        )}
+        {terms && (
+          <div className="card stack" style={{ gap: 8 }}>
+            <strong>Условия работы</strong>
+            <div className="small">{isKind(d.kind) ? CONTRACT_KINDS[d.kind] : 'Договор'} · {terms.currency}</div>
+            <div className="small">{termsShort(terms)}</div>
+            {d.status === 'signed' && (d.channel_id
+              ? <div className="small">Тип цен: <strong>{d.channel_code} {d.channel_name}</strong> — {d.price_set === 'manual' ? `назначен вручную${d.price_set_by_name ? ` (${d.price_set_by_name})` : ''}` : 'подобран по условиям договора'}. Каталог открыт.</div>
+              : <div className="alert warn small" style={{ margin: 0 }}>Тип цен не подобран по условиям — {isClient ? 'менеджер назначит его, после этого откроется каталог.' : 'назначьте его ниже, после этого у клиента откроется каталог.'}</div>)}
+            {!isClient && d.status === 'signed' && terms.currency === 'KZT' && (
+              <form action={contractChannel} className="row">
+                <input type="hidden" name="number" value={d.number} />
+                <select name="channel_id" required defaultValue={d.channel_id ?? ''} aria-label="Тип цен">
+                  <option value="" disabled>Тип цен (канал)…</option>
+                  {channels.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+                </select>
+                <button className="btn primary">{d.channel_id ? 'Изменить тип цен' : 'Назначить тип цен'}</button>
+              </form>
+            )}
+            {!isClient && d.status === 'signed' && terms.currency !== 'KZT' && (
+              <div className="small muted">Договор в {terms.currency}: цены каналов — в тенге. Условия с типом цен в {terms.currency} заводятся на карточке клиента, блок «Договоры с условиями».</div>
+            )}
+          </div>
         )}
         {!isClient && (d.status === 'draft' || d.status === 'client_signed') && (
           <details className="card">

@@ -6,7 +6,7 @@
 --   buyer.almaty@demo.test      — ТОО «Демо Дистрибуция Алматы», KZT: заказы во всех статусах, скидки
 --   buyer.shymkent@demo.test    — ТОО «Демо Трейд Шымкент», KZT: долг у самого лимита → заказ на согласование
 --   owner.tashkent@demo.test    — OOO «Demo Savdo Toshkent», USD: просрочка, ошибка обмена по заказу
---   manager@demo.test           — менеджер фабрики
+--   manager@demo.test           — менеджер фабрики (роль admin — все возможности, отдельно: db/demo-manager.sql)
 
 -- ───────── Вспомогательные функции (живут только в этом сеансе) ─────────
 
@@ -208,7 +208,9 @@ begin
     (t, 'client', cp_alm, 'accountant', 'Гульнара Демо', 'accountant.almaty@demo.test', null),
     (t, 'client', cp_shy, 'buyer', 'Ерлан Демо', 'buyer.shymkent@demo.test', null),
     (t, 'client', cp_tas, 'owner', 'Rustam Demo', 'owner.tashkent@demo.test', null),
-    (t, 'manager', null, null, 'Менеджер Демо', 'manager@demo.test', null);
+    (t, 'admin', null, null, 'Менеджер Демо', 'manager@demo.test', null)
+  on conflict (tenant_id, lower(email)) where email is not null
+    do update set role = excluded.role, counterparty_id = excluded.counterparty_id, client_role = excluded.client_role, active = true;
 
   -- Алматы: закрытый заказ (отгружен и оплачен)
   o := pg_temp.demo_order('demo-ct-alm', 'submitted', d - 40, array['W-200-SL','W-200-CH','C-400-SG','T-350-CL'],

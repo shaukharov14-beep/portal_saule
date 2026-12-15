@@ -5,6 +5,9 @@ import { saveUpload, FileError } from '../files';
 import { fmtDate, todayKz } from '../money';
 import { PortalError } from './orders';
 import { STAGE_LABEL } from './crm';
+import { ensureChannelPublished } from './manual';
+import { loadChannels } from './pricing';
+import { CONTRACT_KINDS, isKind, pickChannels, readTerms, termsFromForm, termsShort, termsText, TermsError, type ContractKind, type Terms } from './terms';
 
 type Actor = { user_id: string; tenant_id: string; role: string; counterparty_id?: string | null; client_role?: string | null };
 
@@ -28,6 +31,7 @@ export const PLACEHOLDERS: { key: string; label: string }[] = [
   { key: 'email', label: 'email компании клиента' },
   { key: 'условия_оплаты', label: 'условия оплаты (вводит менеджер)' },
   { key: 'условия_доставки', label: 'условия доставки (вводит менеджер)' },
+  { key: 'коммерческие_условия', label: 'бонусы сети: ретро, логистический, акционный (вводит менеджер)' },
 ];
 
 /** Образец: менеджер заменяет его текстом юриста в «Справочники → Договор». */
@@ -44,6 +48,7 @@ export const DEFAULT_TEMPLATE = `ДОГОВОР ПОСТАВКИ № {{номе�
 2. ЦЕНА И ПОРЯДОК РАСЧЁТОВ
 2.1. Цены на Товар устанавливаются по прайс-листу Поставщика, действующему на дату заказа, с учётом согласованных на портале соглашений.
 2.2. {{условия_оплаты}}
+2.3. {{коммерческие_условия}}
 
 3. ПОСТАВКА
 3.1. {{условия_доставки}}
@@ -80,20 +85,30 @@ export const CONTRACT_STATUS: Record<string, { label: string; tone: string }> = 
 
 const text = (form: FormData, key: string, max: number) => String(form.get(key) ?? '').trim().slice(0, max);
 
-export async function getTemplate(sql: Sql, tenantId: string) {
-  const [t] = await sql`select * from contract_templates where tenant_id = ${tenantId} and active order by updated_at desc limit 1`;
-  return t ?? { id: null, title: 'Договор поставки', body: DEFAULT_TEMPLATE };
+const KIND_TITLE: Record<ContractKind, string> = {
+  distributor: 'Дистрибьюторский договор', supply: 'Договор поставки', stm: 'Договор поставки СТМ', external: 'Договор поставки',
+};
+
+/** Образец для типа договора; пока своего нет — образец договора поставки (заголовок по типу). */
+export async function getTemplate(sql: Sql, tenantId: string, kind: ContractKind = 'supply') {
+  const [t] = await sql`
+    select * from contract_templates where tenant_id = ${tenantId} and active and kind in (${kind}, 'supply')
+    order by (kind = ${kind}) desc, updated_at desc limit 1`;
+  if (t && t.kind === kind) return t;
+  return { id: t?.id ?? null, kind, title: KIND_TITLE[kind], body: t?.body ?? DEFAULT_TEMPLATE, own: false };
 }
 
 export async function saveTemplate(sql: Sql, user: Actor, form: FormData) {
-  const title = text(form, 'title', 200) || 'Договор поставки';
+  const kind = String(form.get('kind') ?? 'supply');
+  if (!isKind(kind) || kind === 'external') throw new PortalError('Выберите тип договора');
+  const title = text(form, 'title', 200) || KIND_TITLE[kind];
   const body = String(form.get('body') ?? '').replace(/\r\n/g, '\n').trim().slice(0, 100_000);
   if (body.length < 50) throw new PortalError('Текст договора слишком короткий');
   const unknown = [...body.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)].map((m) => m[1]).filter((k) => !PLACEHOLDERS.some((p) => p.key === k));
   if (unknown.length) throw new PortalError(`Неизвестные поля: ${[...new Set(unknown)].map((k) => `{{${k}}}`).join(', ')}`);
   await sql.begin(async (tx) => {
-    await tx`update contract_templates set active = false where tenant_id = ${user.tenant_id} and active`;
-    await tx`insert into contract_templates (tenant_id, title, body, updated_by) values (${user.tenant_id}, ${title}, ${body}, ${user.user_id})`;
+    await tx`update contract_templates set active = false where tenant_id = ${user.tenant_id} and active and kind = ${kind}`;
+    await tx`insert into contract_templates (tenant_id, kind, title, body, updated_by) values (${user.tenant_id}, ${kind}, ${title}, ${body}, ${user.user_id})`;
   });
 }
 
@@ -162,7 +177,7 @@ export async function saveClientSeal(sql: Sql, user: Actor, counterpartyId: stri
 const join = (...xs: (string | null | undefined)[]) => xs.filter(Boolean).join(', ');
 
 /** Значения полей шаблона из анкеты клиента, профиля фабрики и условий. */
-export function fieldValues(p: Record<string, any> | undefined, f: Record<string, any> | null, terms: { number: string; date: string; payment: string; delivery: string }, tenantName: string) {
+export function fieldValues(p: Record<string, any> | undefined, f: Record<string, any> | null, terms: { number: string; date: string; payment: string; delivery: string; bonuses?: string }, tenantName: string) {
   return {
     'номер': terms.number,
     'дата': fmtDate(terms.date),
@@ -182,34 +197,73 @@ export function fieldValues(p: Record<string, any> | undefined, f: Record<string
     'email': p?.company_email ?? '—',
     'условия_оплаты': terms.payment,
     'условия_доставки': terms.delivery,
+    'коммерческие_условия': terms.bonuses ?? 'Бонусы не предусмотрены.',
   } as Record<string, string>;
 }
 
 export const fill = (body: string, v: Record<string, string>) => body.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (m, k) => v[k] ?? m);
 
-/** Менеджер составляет договор из анкеты: текст фиксируется, дальше подписывают клиент и фабрика. */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Менеджер составляет договор: тип договора и условия работы (оплата, доставка, товарно-кредитный лимит, бонусы сети).
+ * Наш образец — текст из шаблона типа с подставленными анкетой и условиями, номер портала «Д-ГГГГ-NNNN».
+ * Договор по шаблону контрагента (сети) — на портале только условия; номер и дата — как в договоре, подписанном вне портала.
+ */
 export async function createDraft(sql: Sql, user: Actor, counterpartyId: string, form: FormData): Promise<string> {
-  const payment = text(form, 'payment_terms', 2000);
-  const delivery = text(form, 'delivery_terms', 2000);
-  if (!payment) throw new PortalError('Укажите условия оплаты');
-  if (!delivery) throw new PortalError('Укажите условия доставки');
+  const kind = String(form.get('kind') ?? '');
+  if (!isKind(kind)) throw new PortalError('Выберите тип договора');
+  let terms: Terms;
+  try { terms = termsFromForm(form); } catch (e) {
+    if (e instanceof TermsError) throw new PortalError(e.message);
+    throw e;
+  }
   const [p] = await sql`select * from counterparty_profiles where counterparty_id = ${counterpartyId} and tenant_id = ${user.tenant_id}`;
   const missing = [['legal_name', 'наименование'], ['bin', 'БИН'], ['legal_address', 'юридический адрес'], ['bank_account', 'ИИК'], ['director_name', 'руководитель']]
     .filter(([k]) => !p?.[k]).map(([, l]) => l);
   if (missing.length) throw new PortalError(`В анкете клиента не заполнено: ${missing.join(', ')}. Попросите клиента заполнить «Профиль → Анкета компании»`);
   const open = await sql`select number from contract_drafts where counterparty_id = ${counterpartyId} and status in ('draft', 'client_signed')`;
   if (open.length) throw new PortalError(`Уже есть неподписанный договор № ${open[0].number} — подпишите или отмените его`);
-  const t = await getTemplate(sql, user.tenant_id);
   const f = await getFactory(sql, user.tenant_id);
   const [tenant] = await sql`select name from tenants where id = ${user.tenant_id}`;
-  const [{ n }] = await sql`select nextval('portal_contract_seq') as n`;
-  const date = todayKz();
-  const number = `Д-${date.slice(0, 4)}-${String(n).padStart(4, '0')}`;
-  const body = fill(t.body, fieldValues(p, f, { number, date, payment, delivery }, tenant?.name ?? 'КФ «Сауле»'));
+  const txt = termsText(terms);
+
+  let number: string, date: string, title: string, body: string, templateId: string | null = null;
+  if (kind === 'external') {
+    number = text(form, 'number', 100).replace(/^№\s*/, '');
+    date = text(form, 'contract_date', 10);
+    if (!number) throw new PortalError('Укажите номер договора — как в договоре, который подписываете с контрагентом');
+    if (!DATE_RE.test(date)) throw new PortalError('Укажите дату договора — как в договоре, который подписываете с контрагентом');
+    const [dup] = await sql`select 1 from contract_drafts where tenant_id = ${user.tenant_id} and number = ${number}`;
+    if (dup) throw new PortalError(`Договор № ${number} уже есть на портале`);
+    title = 'Договор поставки (шаблон контрагента)';
+    body = [
+      `УСЛОВИЯ СОТРУДНИЧЕСТВА ПО ДОГОВОРУ № ${number} от ${fmtDate(date)}`,
+      '',
+      `Поставщик: ${f?.legal_name ?? tenant?.name ?? 'КФ «Сауле»'}`,
+      `Покупатель: ${p?.legal_name ?? ''}, БИН/ИИН ${p?.bin ?? ''}`,
+      '',
+      `Оплата. ${txt.payment}`,
+      `Доставка. ${txt.delivery}`,
+      `Коммерческие условия. ${txt.bonuses}`,
+      '',
+      'Договор заключён по шаблону Покупателя и подписан Сторонами вне портала; юридическую силу имеет он.',
+      'На портале Стороны подтверждают условия сотрудничества, по которым оформляются заказы и рассчитываются цены.',
+    ].join('\n');
+  } else {
+    const t = await getTemplate(sql, user.tenant_id, kind);
+    const [{ n }] = await sql`select nextval('portal_contract_seq') as n`;
+    date = todayKz();
+    number = `Д-${date.slice(0, 4)}-${String(n).padStart(4, '0')}`;
+    title = t.title;
+    templateId = t.id;
+    body = fill(t.body, fieldValues(p, f, { number, date, payment: txt.payment, delivery: txt.delivery, bonuses: txt.bonuses }, tenant?.name ?? 'КФ «Сауле»'));
+  }
   await sql`
     insert into contract_drafts ${sql({
-      tenant_id: user.tenant_id, counterparty_id: counterpartyId, number, template_id: t.id, title: t.title, body,
-      payment_terms: payment, delivery_terms: delivery, created_by: user.user_id,
+      tenant_id: user.tenant_id, counterparty_id: counterpartyId, number, template_id: templateId, title, body, kind,
+      contract_date: date, terms: sql.json(terms as never) as never,
+      payment_terms: txt.payment, delivery_terms: txt.delivery, created_by: user.user_id,
     })}`;
   return number;
 }
@@ -218,9 +272,12 @@ export async function loadDraft(sql: Sql, tenantId: string, number: string, coun
   const [d] = await sql`
     select d.*, cp.name as counterparty_name,
            cs.full_name as client_signer, cs.email as client_signer_email,
-           fs.full_name as factory_signer, fs.email as factory_signer_email
+           fs.full_name as factory_signer, fs.email as factory_signer_email,
+           ch.code as channel_code, ch.name as channel_name, ps.full_name as price_set_by_name
     from contract_drafts d
     join counterparties cp on cp.id = d.counterparty_id
+    left join price_channels ch on ch.id = d.channel_id
+    left join profiles ps on ps.user_id = d.price_set_by
     left join profiles cs on cs.user_id = d.client_signed_by
     left join profiles fs on fs.user_id = d.factory_signed_by
     where d.tenant_id = ${tenantId} and d.number = ${number}
@@ -231,19 +288,21 @@ export async function loadDraft(sql: Sql, tenantId: string, number: string, coun
 export async function listDrafts(sql: Sql, tenantId: string, counterpartyId?: string) {
   return sql`
     select d.number, d.title, d.status, d.created_at, d.client_signed_at, d.factory_signed_at, d.original_received_at,
-           d.counterparty_id, cp.name as counterparty_name
+           d.counterparty_id, cp.name as counterparty_name, d.kind, d.terms, d.contract_date, d.channel_id, d.price_set,
+           ch.code as channel_code, ch.name as channel_name
     from contract_drafts d join counterparties cp on cp.id = d.counterparty_id
+    left join price_channels ch on ch.id = d.channel_id
     where d.tenant_id = ${tenantId} ${counterpartyId ? sql`and d.counterparty_id = ${counterpartyId}` : sql``}
     order by d.created_at desc limit 200`;
 }
 
 /**
  * Электронное подписание: пользователь подтверждает, что подписывает текст договора,
- * к договору прикрепляются его подпись и печать на этот момент; время и подписант фиксируются.
+ * к договору прикрепляются его подпись и печать на этот момент, если загружены (пока не обязательны); время и подписант фиксируются.
  * Сначала подписывает клиент (руководитель), затем фабрика.
  */
-export async function signDraft(sql: Sql, user: Actor, number: string) {
-  await sql.begin(async (tx) => {
+export async function signDraft(sql: Sql, user: Actor, number: string): Promise<SignResult> {
+  const factorySigned = await sql.begin(async (tx) => {
     const [d] = await tx`select * from contract_drafts where tenant_id = ${user.tenant_id} and number = ${number} for update`;
     if (!d) throw new PortalError('Договор не найден');
     if (user.role === 'client') {
@@ -251,18 +310,18 @@ export async function signDraft(sql: Sql, user: Actor, number: string) {
       if (user.client_role !== 'owner') throw new PortalError('Договор подписывает руководитель компании (роль «владелец»)');
       if (d.status !== 'draft') throw new PortalError('Договор уже подписан вами или отменён');
       const [p] = await tx`select sign_file_id, stamp_file_id from counterparty_profiles where counterparty_id = ${d.counterparty_id}`;
-      if (!p?.sign_file_id) throw new PortalError('Загрузите картинку подписи в «Профиль → Договор», затем подпишите');
+      // Пока подпись и печать не обязательны: если картинок нет, договор подписывается без них.
       await tx`
         update contract_drafts set status = 'client_signed', client_signed_by = ${user.user_id}, client_signed_at = now(),
-          client_sign_file_id = ${p.sign_file_id}, client_stamp_file_id = ${p.stamp_file_id}, updated_at = now()
+          client_sign_file_id = ${p?.sign_file_id ?? null}, client_stamp_file_id = ${p?.stamp_file_id ?? null}, updated_at = now()
         where id = ${d.id}`;
+      return false;
     } else {
       if (d.status !== 'client_signed') throw new PortalError(d.status === 'draft' ? 'Сначала договор подписывает клиент' : 'Договор уже подписан или отменён');
       const [f] = await tx`select sign_file_id, stamp_file_id from factory_profile where tenant_id = ${user.tenant_id}`;
-      if (!f?.sign_file_id) throw new PortalError('Загрузите подпись и печать фабрики в «Справочники → Договор»');
       await tx`
         update contract_drafts set status = 'signed', factory_signed_by = ${user.user_id}, factory_signed_at = now(),
-          factory_sign_file_id = ${f.sign_file_id}, factory_stamp_file_id = ${f.stamp_file_id}, updated_at = now()
+          factory_sign_file_id = ${f?.sign_file_id ?? null}, factory_stamp_file_id = ${f?.stamp_file_id ?? null}, updated_at = now()
         where id = ${d.id}`;
       // Подписанный договор делает кандидата клиентом: он переходит на этап «Подключение» и уходит в 1С через обмен.
       const [cp] = await tx`select client_since, guid_1c from counterparties where id = ${d.counterparty_id} for update`;
@@ -279,8 +338,83 @@ export async function signDraft(sql: Sql, user: Actor, number: string) {
                   ${`${STAGE_LABEL[acc?.stage ?? 'lead'] ?? 'Кандидат'} → Подключение: подписан договор ${d.number}${cp.guid_1c ? '' : ', передаётся в 1С'}`},
                   ${user.user_id})`;
       }
+      return true;
     }
   });
+  if (!factorySigned) return { state: 'client_signed' };
+  return autoAssignChannel(sql, user, number);
+}
+
+// ───────── Тип цен по условиям договора и открытие каталога ─────────
+
+export type SignResult = { state: 'client_signed' } | { state: 'active'; channel: string } | { state: 'manual'; reason: string };
+
+/** Подписанный договор: подобрать канал по условиям; один подходящий — назначить и открыть каталог, иначе — ждать менеджера. */
+export async function autoAssignChannel(sql: Sql, user: Actor, number: string): Promise<SignResult> {
+  const [d] = await sql`select * from contract_drafts where tenant_id = ${user.tenant_id} and number = ${number}`;
+  if (!d || d.status !== 'signed') return { state: 'client_signed' };
+  if (d.channel_id) { await activateDraft(sql, user, d.id); return { state: 'active', channel: '' }; }
+  const terms = readTerms(d.terms);
+  if (!terms || !isKind(d.kind)) return { state: 'manual', reason: 'в договоре нет условий работы' };
+  const channels = await loadChannels(sql, user.tenant_id);
+  const found = pickChannels(channels, d.kind, terms);
+  if (found.length !== 1) {
+    return { state: 'manual', reason: terms.currency !== 'KZT' ? `договор в ${terms.currency}, цены каналов — в тенге`
+      : found.length ? `подходят каналы ${found.map((c) => c.code).join(', ')}` : 'нет канала с такими условиями' };
+  }
+  await sql`
+    update contract_drafts set channel_id = ${found[0].id}, price_set = 'auto', price_set_by = ${user.user_id}, price_set_at = now(), updated_at = now()
+    where id = ${d.id}`;
+  await activateDraft(sql, user, d.id);
+  return { state: 'active', channel: `${found[0].code} ${found[0].name}` };
+}
+
+/** Менеджер назначает тип цен (канал) вручную — когда портал не подобрал его сам или нужно поменять. */
+export async function setDraftChannel(sql: Sql, user: Actor, number: string, channelId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(channelId)) throw new PortalError('Выберите канал');
+  const [d] = await sql`select id, status, channel_id, terms from contract_drafts where tenant_id = ${user.tenant_id} and number = ${number}`;
+  if (!d) throw new PortalError('Договор не найден');
+  if (d.status !== 'signed') throw new PortalError('Тип цен назначается подписанному договору');
+  const t = readTerms(d.terms);
+  if (!t) throw new PortalError('В договоре нет условий работы — заведите условия в блоке «Договоры с условиями»');
+  if (t.currency !== 'KZT') throw new PortalError(`Договор в ${t.currency}, а цены каналов — в тенге. Заведите условия с типом цен в ${t.currency} в блоке «Договоры с условиями»`);
+  const channels = await loadChannels(sql, user.tenant_id);
+  const ch = channels.find((c) => c.id === channelId);
+  if (!ch) throw new PortalError('Канал не найден или отключён');
+  await sql`
+    update contract_drafts set channel_id = ${ch.id}, price_set = 'manual', price_set_by = ${user.user_id}, price_set_at = now(), updated_at = now()
+    where id = ${d.id}`;
+  await activateDraft(sql, user, d.id);
+  return `${ch.code} ${ch.name}`;
+}
+
+export const draftContractGuid = (draftId: string) => `portal:draft:${draftId}`;
+
+/**
+ * Каталог клиента: цены канала публикуются (если ещё не опубликованы), заводится договор с условиями
+ * (тип цен портала, отсрочка, товарно-кредитный лимит). Повторный вызов обновляет условия.
+ */
+async function activateDraft(sql: Sql, user: Actor, draftId: string) {
+  const [d] = await sql`select * from contract_drafts where id = ${draftId} and tenant_id = ${user.tenant_id}`;
+  const terms = readTerms(d?.terms);
+  if (!d || !d.channel_id || !terms) return;
+  const channels = await loadChannels(sql, user.tenant_id, false);
+  const ch = channels.find((c) => c.id === d.channel_id);
+  if (!ch) throw new PortalError('Канал не найден');
+  const priceTypeId = await ensureChannelPublished(sql, user as never, ch);
+  const delay = terms.payment === 'prepay' ? 0 : terms.days;
+  await sql`
+    insert into contracts (tenant_id, guid_1c, counterparty_id, number, contract_date, currency, price_type_id,
+                           payment_delay_days, credit_limit, active, updated_by)
+    values (${user.tenant_id}, ${draftContractGuid(d.id)}, ${d.counterparty_id}, ${d.number}, ${d.contract_date}, 'KZT',
+            ${priceTypeId}, ${delay}, ${terms.credit_limit}, true, ${user.user_id})
+    on conflict (tenant_id, guid_1c) do update set price_type_id = excluded.price_type_id, payment_delay_days = excluded.payment_delay_days,
+      credit_limit = excluded.credit_limit, active = true, updated_by = excluded.updated_by, updated_at = now()`;
+  await sql`
+    insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+    values (${user.tenant_id}, ${d.counterparty_id}, 'note',
+            ${`Договор ${d.number}: тип цен ${ch.code} ${ch.name} (${d.price_set === 'manual' ? 'назначен вручную' : 'по условиям договора'}), ${termsShort(terms)}. Каталог открыт`},
+            ${user.user_id})`;
 }
 
 export async function cancelDraft(sql: Sql, user: Actor, number: string, reason: string) {

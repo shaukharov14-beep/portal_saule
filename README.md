@@ -46,6 +46,10 @@ DATABASE_POOL_MAX=1 AUTH_SHOW_CODE=1 npm run dev                     # окно 
 Входы: `buyer.almaty@demo.test` (KZT, заказы во всех статусах, скидки), `buyer.shymkent@demo.test` (долг у лимита),
 `owner.tashkent@demo.test` (USD, просрочка, ошибка обмена), `manager@demo.test`, `admin@demo.test`. С `AUTH_SHOW_CODE=1` код входа показывается на экране.
 
+## Работа без обмена с 1С
+
+«1С вручную» в шапке менеджера (`/manager/manual`): выгрузка подтверждённых заказов в Excel для ввода в 1С, ввод счетов, накладных, оплат и сальдо из 1С. «Подключение клиента» (`/manager/manual/setup`): цены канала в каталог, договор на портале, доступ. Подробности — в `CLAUDE.md`.
+
 ## Развёртывание
 
 **VPS (основной вариант).** Ubuntu 24.04: Node.js 22, Postgres 16, nginx, SSL Let's Encrypt, ежедневный бэкап базы и `FILES_DIR`. Сборка в GitHub Actions, выкладка на сервер по SSH.

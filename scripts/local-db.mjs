@@ -17,6 +17,9 @@ const { rows } = await db.query(`insert into tenants (name) values ('КФ «Са
 await db.exec(readFileSync(new URL('../db/migrations/0010_pricing.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../db/migrations/0011_sales_report.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../db/migrations/0012_unified_counterparty.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../db/migrations/0013_shipping_docs.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../db/migrations/0014_change_log.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../db/migrations/0015_contract_terms.sql', import.meta.url), 'utf8'));
 await db.query(`insert into integration_tokens (tenant_id, name, token_hash) values ($1, 'local', $2)`, [
   rows[0].id,
   createHash('sha256').update(TOKEN).digest('hex'),

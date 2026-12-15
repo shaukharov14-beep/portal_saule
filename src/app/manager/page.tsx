@@ -79,7 +79,22 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
     sql`select max(created_at) as at from exchange_log where tenant_id = ${user.tenant_id}`,
   ]);
   const staleMin = last.at ? Math.round((Date.now() - new Date(last.at).getTime()) / 60_000) : null;
-  const stale = staleMin === null || staleMin > 15;
+  // Пока 1С не обращается к порталу (обмена не было 30 дней), счета и отгрузки вносятся вручную: вместо «нет связи» —
+  // заказы, которые ждут ручного ввода в 1С.
+  const manualMode = staleMin === null || staleMin > 30 * 24 * 60;
+  const stale = !manualMode && staleMin > 15;
+  const [manual] = manualMode
+    ? await sql`select count(*) filter (where status = 'confirmed' and invoice_guid_1c is null)::int as to_invoice,
+                       count(*) filter (where status = 'invoiced')::int as to_ship
+                from orders where tenant_id = ${user.tenant_id}`
+    : [{ to_invoice: 0, to_ship: 0 }];
+  const manualTodo = manual.to_invoice + manual.to_ship;
+  // Подписанные договоры, которым портал не подобрал тип цен сам: каталог клиента закрыт, пока менеджер не назначит.
+  const noPrice = await sql`
+    select d.number, cp.name as counterparty from contract_drafts d join counterparties cp on cp.id = d.counterparty_id
+    where d.tenant_id = ${user.tenant_id} and d.status = 'signed' and d.channel_id is null and d.terms <> '{}'::jsonb
+      and not exists (select 1 from contracts c where c.counterparty_id = d.counterparty_id and c.active)
+    order by d.factory_signed_at`;
 
   const t = d.totals;
   const periodLabel = (m: number) => (m === 1 ? 'январь' : `январь–${MONTHS_FULL[m - 1]}`);
@@ -93,7 +108,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
   const costCov = t.cost_coverage;
   const marginState: 'ok' | 'approx' | 'none' = t.margin_pct === null || costCov === null || costCov < COST_MIN ? 'none' : costCov < COST_OK ? 'approx' : 'ok';
   const approx = marginState === 'approx' ? '≈ ' : '';
-  const todo = waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0);
+  const todo = noPrice.length + waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0) + (manualTodo ? 1 : 0);
 
   // Последний месяц периода.
   const lm = d.months[through - 1];
@@ -150,6 +165,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
               waiting.length && `заказов ждут подтверждения — ${waiting.length}`,
               errors.length && `ошибок 1С — ${errors.length}`,
               stale && 'нет связи с 1С',
+              manualTodo && `внести в 1С вручную — ${manualTodo}`,
               overdue.length && `просрочка у ${overdue.length} ${plural(overdue.length, 'клиента', 'клиентов', 'клиентов')}`,
               steps.length && `шагов по клиентам — ${steps.length}`,
             ].filter(Boolean).join(' · ')}
@@ -165,9 +181,9 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
             {t.yoy !== null && <> и <strong>{pctSigned(t.yoy)}</strong> к тому же периоду {year - 1}</>}.
             {through > 1 && lmPct !== null && <> В {MONTHS_PREP[through - 1]} выполнено <strong className={tone(lmPct, 0.95, 0.8)}>{pct(lmPct)}</strong> месячного плана{partial < 1 ? ' (на сегодня)' : ''}.</>}
           </p>
-        ) : <p className="lead muted">Продаж за {year} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/history">истории продаж</Link>.</p>}
+        ) : <p className="lead muted">Продаж за {year} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/reports/data">истории продаж</Link>.</p>}
         <p className="small muted">
-          План — факт того же периода {year - 1} года +<Link href="/manager/history">{num(g, g % 1 ? 1 : 0)}%</Link>. Выручка — с НДС, в тенге; маржа и рентабельность — без НДС. <a href="#how">Как считается</a>
+          План — факт того же периода {year - 1} года +<Link href="/manager/reports/data">{num(g, g % 1 ? 1 : 0)}%</Link>. Выручка — с НДС, в тенге; маржа и рентабельность — без НДС. <a href="#how">Как считается</a>
         </p>
       </header>
 
@@ -235,6 +251,17 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
           <div className="card flush decide" aria-labelledby="decide-h">
             <h3 id="decide-h" className="card-h">Требует решения<span className="count">{todo}</span></h3>
 <div className="decide-groups">
+            {noPrice.length > 0 && (
+              <div className="decide-group">
+                <h3>Назначить тип цен</h3>
+                {noPrice.map((d) => (
+                  <p key={d.number} className="decide-line">
+                    {d.counterparty}: договор {d.number} подписан, тип цен по условиям не подобран — каталог клиента закрыт.
+                    {' '}<Link href={`/contract/${encodeURIComponent(d.number)}`}>Назначить</Link>
+                  </p>
+                ))}
+              </div>
+            )}
             {waiting.length > 0 && (
               <div className="decide-group">
                 <h3>Заказы ждут подтверждения</h3>
@@ -272,9 +299,16 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
               </div>
             )}
 
-            {(errors.length > 0 || stale) && (
+            {(errors.length > 0 || stale || manualTodo > 0) && (
               <div className="decide-group">
                 <h3>Обмен с 1С</h3>
+                {manualTodo > 0 && (
+                  <p className="decide-line">
+                    {[manual.to_invoice && `ждут счёта — ${manual.to_invoice}`, manual.to_ship && `ждут отгрузки — ${manual.to_ship}`].filter(Boolean).join(', ')}.
+                    {' '}<span className="muted">1С пока не подключена: заказы вводятся в 1С вручную, счёт и накладная вносятся на портал.</span>
+                    {' '}<Link href="/manager/manual">Ручной обмен</Link>
+                  </p>
+                )}
                 {stale && (
                   <p className="decide-line tone-bad">
                     {staleMin === null ? 'Обмена с 1С ещё не было.' : `Нет связи с 1С ${staleMin < 120 ? `${staleMin} мин` : `с ${fmtDateTime(last.at)}`}.`}
@@ -356,7 +390,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
       <section className="dash-sec" id="sellin" aria-labelledby="sellin-h">
         <div className="sec-head"><h2 id="sellin-h">Sell-in: план и факт по месяцам, т</h2></div>
         <div className="card">
-          {d.months.every((x) => !x.fact && !x.base) ? <Empty>Продаж за {year} и {year - 1} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/history">истории продаж</Link>.</Empty>
+          {d.months.every((x) => !x.fact && !x.base) ? <Empty>Продаж за {year} и {year - 1} пока нет: они появятся с реализациями из 1С или после загрузки <Link href="/manager/reports/data">истории продаж</Link>.</Empty>
             : <SalesChart months={d.months} year={year} partialMonth={partial < 1 ? curMonth : undefined} />}
         </div>
         <div className="card flush">
@@ -579,10 +613,10 @@ const fmtIso = (d: unknown) => (d instanceof Date ? d.toISOString() : String(d))
 
 function Quality({ q, noBase, year }: { q: { no_weight: number; no_cost: number; no_rate: number; from_history: boolean; history_base_rows: number; hist_no_amount: number }; noBase: boolean; year: number }) {
   const items: React.ReactNode[] = [];
-  if (noBase) items.push(<>Нет продаж за {year - 1} год — план нулевой. <Link href="/manager/history">Загрузите историю продаж</Link>.</>);
+  if (noBase) items.push(<>Нет продаж за {year - 1} год — план нулевой. <Link href="/manager/reports/data">Загрузите историю продаж</Link>.</>);
   if (q.no_cost) items.push(<>В продажах {q.no_cost} товаров без себестоимости — <Link href="/manager/costs">загрузите файл себестоимости</Link>.</>);
   if (q.no_weight) items.push(<>{q.no_weight} проданных товаров без веса нетто в 1С — их продажи не попадают в тонны.</>);
-  if (q.hist_no_amount) items.push(<>В загруженной истории за {year} год без сумм: {q.hist_no_amount} строк «контрагент × месяц» — выручка и прибыль за эти месяцы не посчитаны. <Link href="/manager/history">Загрузите историю с колонкой «Сумма»</Link>.</>);
+  if (q.hist_no_amount) items.push(<>В загруженной истории за {year} год без сумм: {q.hist_no_amount} строк «контрагент × месяц» — выручка и прибыль за эти месяцы не посчитаны. <Link href="/manager/reports/data">Загрузите историю с колонкой «Сумма»</Link>.</>);
   if (q.no_rate) items.push(<>Строк реализаций без курса валюты из 1С: {q.no_rate} — их выручка не учтена.</>);
   if (items.length === 0) return null;
   return (

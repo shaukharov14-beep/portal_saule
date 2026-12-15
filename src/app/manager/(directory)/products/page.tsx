@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { createPriceItem, matchPriceItems, togglePriceItem, updateBasePrices, uploadPriceList } from '@/app/actions/pricing';
+import { createPriceItem, togglePriceItem, updateBasePrices, uploadPriceList } from '@/app/actions/pricing';
 import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -71,8 +71,8 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
 
       {all.length > 0 && unlinked > 0 && (
         <div className="alert info row" style={{ justifyContent: 'space-between' }}>
-          <span>Не связано с номенклатурой 1С: {unlinked} из {all.filter((r) => r.active).length}. Связь нужна, чтобы сверять цены с 1С; ищется по точному названию.</span>
-          <form action={matchPriceItems}><button className="btn small">Связать по названию</button></form>
+          <span>Не связано с товарами отчёта 1С: {unlinked} из {all.filter((r) => r.active).length}. Такие позиции не попадают в каталог заказов.</span>
+          <Link className="btn small" href="/manager/products/match">Сверить с отчётом 1С</Link>
         </div>
       )}
 
@@ -112,7 +112,7 @@ export default async function PricesPage({ searchParams }: { searchParams: Promi
                     <td className="name">
                       {r.name}
                       {!r.active && <> <span className="badge">выведена</span></>}
-                      {r.active && !r.product_id && <> <span className="badge warn" title="Нет товара с таким названием в справочнике 1С">нет в 1С</span></>}
+                      {r.active && !r.product_id && <> <Link href="/manager/products/match" className="badge warn" title="Не связана с товаром из отчёта 1С — в каталог заказов не попадает">нет в 1С</Link></>}
                       {r.next_base !== null && <div className="small muted">с {fmtDate(r.next_from)}: БЦЗ {price(r.next_base)} ₸</div>}
                     </td>
                     <td className="hide-sm muted">{r.unit}</td>

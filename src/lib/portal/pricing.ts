@@ -3,6 +3,7 @@
 import type { Sql, Tx } from '../db';
 import { fmtDate } from '../money';
 import { findHeader, normName, readTableSheets, TableError, toDecimal, type Cell } from '../tabular';
+import { bestMatch, rank, type Candidate } from '../productMatch';
 import { PortalError } from './orders';
 
 type Actor = { user_id: string; tenant_id: string };
@@ -175,6 +176,7 @@ export async function importBasePrices(sql: Sql, user: Actor, form: FormData): P
     await log(tx, user, 'import',
       `Загружен прайс-лист «${file.name}»: позиций ${parsed.length}, новых ${res.created}, изменено цен ${res.changed}, с ${fmtDate(validFrom)}`, { from: validFrom });
   });
+  res.matched += await rematchProducts(sql, user);
   return res;
 }
 
@@ -265,17 +267,148 @@ export async function setItemActive(sql: Sql, user: Actor, id: string, active: b
   await log(sql, user, 'item', `${active ? 'Возвращена в ассортимент' : 'Выведена из ассортимента'}: «${item.name}»`, { item: id });
 }
 
-/** Связь с номенклатурой 1С по названию для позиций, которые ещё не связаны. */
+// ───────── Сверка ассортимента с отчётом 1С ─────────
+// Каталог заказа = позиции прайса, связанные с товаром. Товары берутся из загруженного «Отчёта о реализации
+// товаров» 1С (sales_lines), чтобы ассортимент в заказах совпадал с номенклатурой, которую продаёт 1С.
+
+export type ReportProduct = Candidate & { kg: number; last_month: string | null };
+
+/** Товары из отчёта 1С (без «НЕ ИСПОЛЬЗОВАТЬ»): продажи в кг за последние 12 месяцев отчёта. Пока отчёта нет — все товары. */
+export async function reportProducts(sql: Sql | Tx, tenantId: string): Promise<ReportProduct[]> {
+  const rows = await sql`
+    with span as (select max(month) as m2 from sales_lines where tenant_id = ${tenantId})
+    select p.id, p.name,
+           coalesce(sum(l.weight_kg) filter (where l.month > (select m2 from span) - interval '12 months'), 0) as kg,
+           max(l.month)::text as last_month
+    from products p
+    join sales_lines l on l.product_id = p.id and l.tenant_id = p.tenant_id
+    where p.tenant_id = ${tenantId} and p.active and lower(ltrim(p.name)) not like 'не использовать%'
+    group by p.id, p.name
+    order by p.name`;
+  if (rows.length) return rows.map((r) => ({ id: r.id, name: r.name, kg: Number(r.kg), last_month: r.last_month }));
+  const all = await sql`select id, name from products where tenant_id = ${tenantId} and active order by name`;
+  return all.map((r) => ({ id: r.id, name: r.name, kg: 0, last_month: null }));
+}
+
+/**
+ * Связь позиций прайса с товарами отчёта 1С для позиций, которые ещё не связаны: точное название,
+ * затем то же без «П-КФС», единиц и порядка слов, затем уверенно похожее. Товар, уже связанный с другой позицией, не берётся.
+ */
 export async function rematchProducts(sql: Sql, user: Actor): Promise<number> {
-  const products = await productIndex(sql, user.tenant_id);
-  const items = await sql`select id, name_norm from price_items where tenant_id = ${user.tenant_id} and product_id is null`;
-  const pairs = items.flatMap((i) => (products.has(i.name_norm) ? [{ id: i.id as string, product_id: products.get(i.name_norm)! }] : []));
+  const candidates = await reportProducts(sql, user.tenant_id);
+  const items = await sql`select id, name, product_id from price_items where tenant_id = ${user.tenant_id} and active order by sort, name`;
+  const taken = new Set(items.map((i) => i.product_id).filter(Boolean) as string[]);
+  const pairs: { id: string; product_id: string }[] = [];
+  for (const i of items) {
+    if (i.product_id) continue;
+    const free = candidates.filter((c) => !taken.has(c.id));
+    const hit = bestMatch(i.name, free);
+    if (!hit) continue;
+    taken.add(hit.id);
+    pairs.push({ id: i.id, product_id: hit.id });
+  }
   if (!pairs.length) return 0;
   await sql`
     update price_items p set product_id = v.product_id
     from jsonb_to_recordset(${sql.json(pairs)}) as v(id uuid, product_id uuid)
     where p.id = v.id and p.tenant_id = ${user.tenant_id}`;
+  await log(sql, user, 'item', `Связано с товарами отчёта 1С автоматически: ${pairs.length} поз.`);
   return pairs.length;
+}
+
+export type MatchRow = {
+  id: string; name: string; unit: string; product_id: string | null; product_name: string | null;
+  in_report: boolean; suggestions: Candidate[];
+};
+
+/** Сверка: позиции прайса и их товары, подсказки для несвязанных, товары отчёта без позиции прайса. */
+export async function loadReportMatch(sql: Sql, tenantId: string) {
+  const candidates = await reportProducts(sql, tenantId);
+  const fromReport = candidates.some((c) => c.last_month !== null);
+  const inReport = new Set(candidates.map((c) => c.id));
+  const items = await sql`
+    select i.id, i.name, i.unit, i.product_id, p.name as product_name
+    from price_items i left join products p on p.id = i.product_id
+    where i.tenant_id = ${tenantId} and i.active
+    order by i.sort, i.name`;
+  const linked = new Set(items.map((i) => i.product_id).filter(Boolean) as string[]);
+  const rows: MatchRow[] = items.map((i) => ({
+    id: i.id, name: i.name, unit: i.unit, product_id: i.product_id, product_name: i.product_name,
+    in_report: !!i.product_id && inReport.has(i.product_id),
+    suggestions: i.product_id && inReport.has(i.product_id) ? [] : rank(i.name, candidates.filter((c) => !linked.has(c.id))).slice(0, 5).map((x) => x.c),
+  }));
+  const missing = candidates.filter((c) => !linked.has(c.id)).sort((a, b) => b.kg - a.kg);
+  return { rows, candidates, missing, fromReport };
+}
+
+/** Ручная связь из формы сверки: link_<id позиции> = id товара или пусто (развязать). */
+export async function savePriceLinks(sql: Sql, user: Actor, form: FormData): Promise<number> {
+  const want = new Map<string, string | null>();
+  for (const [k, v] of form.entries()) {
+    const m = k.match(/^link_([0-9a-f-]{36})$/i);
+    if (!m || typeof v !== 'string') continue;
+    if (v && !UUID_RE.test(v)) throw new PortalError('Товар не найден');
+    want.set(m[1].toLowerCase(), v || null);
+  }
+  if (!want.size) return 0;
+  const chosen = [...want.values()].filter(Boolean) as string[];
+  if (new Set(chosen).size !== chosen.length) throw new PortalError('Один товар 1С выбран для двух позиций прайса — у каждой позиции свой товар');
+  return sql.begin(async (tx) => {
+    const items = await tx`
+      select i.id, i.name, i.product_id, p.name as product_name from price_items i left join products p on p.id = i.product_id
+      where i.tenant_id = ${user.tenant_id} and i.id in ${tx([...want.keys()])}`;
+    const products = chosen.length
+      ? await tx`select id, name from products where tenant_id = ${user.tenant_id} and id in ${tx(chosen)}`
+      : [];
+    const names = new Map(products.map((p) => [p.id as string, p.name as string]));
+    if (names.size !== new Set(chosen).size) throw new PortalError('Товар не найден');
+    const changed = items.filter((i) => (i.product_id ?? null) !== want.get(i.id));
+    if (!changed.length) return 0;
+    const ids = changed.map((i) => i.id as string);
+    const conflict = chosen.length ? await tx`
+      select i.name, p.name as product from price_items i join products p on p.id = i.product_id
+      where i.tenant_id = ${user.tenant_id} and i.active and i.product_id in ${tx(chosen)} and i.id not in ${tx([...want.keys()])}
+      limit 1` : [];
+    if (conflict.length) throw new PortalError(`«${conflict[0].product}» уже связан с позицией «${conflict[0].name}»`);
+    // Сначала развязать, затем связать: так можно поменять товары двух позиций местами.
+    await tx`update price_items set product_id = null where id in ${tx(ids)}`;
+    for (const i of changed) {
+      const pid = want.get(i.id) ?? null;
+      if (pid) await tx`update price_items set product_id = ${pid} where id = ${i.id}`;
+      await log(tx, user, 'item', pid
+        ? `«${i.name}» связана с товаром 1С «${names.get(pid)}»`
+        : `«${i.name}»: снята связь с товаром 1С «${i.product_name}»`, { item: i.id });
+    }
+    return changed.length;
+  });
+}
+
+/** Товар из отчёта 1С без позиции прайса → новая позиция прайса с БЦЗ, сразу связанная с ним. */
+export async function addReportProduct(sql: Sql, user: Actor, form: FormData) {
+  const productId = String(form.get('product_id') ?? '');
+  if (!UUID_RE.test(productId)) throw new PortalError('Товар не найден');
+  const price = toDecimal(String(form.get('price') ?? ''));
+  if (price === null || Number(price) < 0) throw new PortalError('Укажите базовую цену числом');
+  const validFrom = dateOf(form);
+  const [p] = await sql`select id, name, unit from products where id = ${productId} and tenant_id = ${user.tenant_id}`;
+  if (!p) throw new PortalError('Товар не найден');
+  const [busy] = await sql`select name from price_items where tenant_id = ${user.tenant_id} and active and product_id = ${productId}`;
+  if (busy) throw new PortalError(`Товар уже связан с позицией «${busy.name}»`);
+  const name = String(p.name).replace(/\s+/g, ' ').trim();
+  const key = normName(name);
+  await sql.begin(async (tx) => {
+    const [{ max }] = await tx`select coalesce(max(sort), 0)::int as max from price_items where tenant_id = ${user.tenant_id}`;
+    const [item] = await tx`
+      insert into price_items (tenant_id, name, name_norm, unit, product_id, sort)
+      values (${user.tenant_id}, ${name}, ${key}, ${p.unit || 'шт'}, ${productId}, ${max + 10})
+      on conflict (tenant_id, name_norm) do update set active = true, product_id = excluded.product_id
+      returning id`;
+    await tx`
+      insert into base_prices (item_id, valid_from, price, set_by) values (${item.id}, ${validFrom}, ${price}, ${user.user_id})
+      on conflict (item_id, valid_from) do update set price = excluded.price, set_by = excluded.set_by, set_at = now()`;
+    await log(tx, user, 'item', `Добавлена позиция из отчёта 1С «${name}», БЦЗ ${money(Number(price))} ₸ с ${fmtDate(validFrom)}`, { item: item.id, from: validFrom });
+  });
+  return name;
 }
 
 const MAX_ITEMS = 20;

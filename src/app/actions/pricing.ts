@@ -5,8 +5,10 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith, safeBack } from '@/lib/portal/context';
 import { PortalError } from '@/lib/portal/orders';
+import { republishPortalCatalogs } from '@/lib/portal/manual';
 import {
-  addPriceItem, importBasePrices, rematchProducts, saveBasePrices, saveChannel, setChannelActive, setItemActive,
+  addPriceItem, addReportProduct, importBasePrices, rematchProducts, saveBasePrices, saveChannel, savePriceLinks,
+  setChannelActive, setItemActive,
 } from '@/lib/portal/pricing';
 
 // Блок «Товары» — только сотрудники фабрики (requireManager отправляет клиента в его кабинет).
@@ -27,9 +29,10 @@ export async function uploadPriceList(form: FormData) {
   const u = await requireManager();
   await run('/manager/products', async () => {
     const r = await importBasePrices(db(), u, form);
+    const refreshed = r.matched ? await refreshCatalogs(u) : '';
     const parts = [`Позиций в файле: ${r.created + r.changed + r.same}`, `новых ${r.created}`, `цен изменено ${r.changed}`, `без изменений ${r.same}`, `связано с 1С ${r.matched}`];
     const skip = r.skipped.length ? ` Пропущено ${r.skipped.length}: ${r.skipped.slice(0, 6).join('; ')}` : '';
-    return parts.join(', ') + '.' + skip;
+    return parts.join(', ') + '.' + skip + refreshed;
   });
 }
 
@@ -57,9 +60,35 @@ export async function togglePriceItem(form: FormData) {
   });
 }
 
-export async function matchPriceItems() {
+/** Ассортимент каталогов клиентов (опубликованные каналы) обновляется сразу после изменения связей; цены прежних позиций не меняются. */
+async function refreshCatalogs(u: Parameters<typeof republishPortalCatalogs>[1]) {
+  const n = await republishPortalCatalogs(db(), u);
+  revalidatePath('/', 'layout');
+  return n ? ` Ассортимент каталога клиентов обновлён (каналов: ${n}).` : '';
+}
+
+export async function matchPriceItems(form: FormData) {
   const u = await requireManager();
-  await run('/manager/products', async () => `Связано с товарами 1С: ${await rematchProducts(db(), u)}`);
+  await run(safeBack(form.get('back'), '/manager/products/match'), async () => {
+    const n = await rematchProducts(db(), u);
+    return `Связано с товарами отчёта 1С: ${n}.` + (n ? await refreshCatalogs(u) : '');
+  });
+}
+
+export async function linkPriceItems(form: FormData) {
+  const u = await requireManager();
+  await run('/manager/products/match', async () => {
+    const n = await savePriceLinks(db(), u, form);
+    return n ? `Изменено связей: ${n}.` + await refreshCatalogs(u) : 'Связи не изменились';
+  });
+}
+
+export async function addFromReport(form: FormData) {
+  const u = await requireManager();
+  await run('/manager/products/match', async () => {
+    const name = await addReportProduct(db(), u, form);
+    return `«${name}» добавлена в ассортимент.` + await refreshCatalogs(u);
+  });
 }
 
 export async function updateChannel(form: FormData) {

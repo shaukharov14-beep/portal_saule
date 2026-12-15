@@ -9,6 +9,8 @@ import {
   addExpense, clearHistoryYear, importCosts, importHistory, removeExpense, saveSettings, setExpenseStatus, type ImportResult,
 } from '@/lib/portal/analytics';
 import { importSalesReport, mergeCounterparty, setSalesExcluded } from '@/lib/portal/salesreport';
+import { republishPortalCatalogs } from '@/lib/portal/manual';
+import { rematchProducts } from '@/lib/portal/pricing';
 import { MONTHS_SHORT } from '@/lib/fmt';
 
 async function run(back: string, fn: () => Promise<string>) {
@@ -57,6 +59,14 @@ export async function uploadSalesReport(form: FormData) {
       const sum = r.noCoef.reduce((s, x) => s + x.amount, 0);
       parts.push(`Без коэффициента в кг пропущено позиций: ${r.noCoef.length} на ${money(sum)}.`);
     }
+    // Ассортимент заказов сверяется с отчётом: новые товары отчёта связываются с позициями прайса.
+    const linked = await rematchProducts(db(), u);
+    if (linked) {
+      const n = await republishPortalCatalogs(db(), u);
+      parts.push(`Связано с позициями прайса: ${linked}${n ? ', каталог клиентов обновлён' : ''}.`);
+    }
+    const [{ n: unlinked }] = await db()`select count(*)::int as n from price_items where tenant_id = ${u.tenant_id} and active and product_id is null`;
+    if (unlinked) parts.push(`Позиций прайса без товара из отчёта: ${unlinked} — «Товары → Сверка с отчётом 1С».`);
     return parts.join(' ');
   });
 }

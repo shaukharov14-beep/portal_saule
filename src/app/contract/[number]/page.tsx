@@ -63,7 +63,7 @@ export default async function ContractPage({ params, searchParams }: { params: P
             <label className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
               <input type="checkbox" name="agree" value="1" required />
               <span className="small">Я прочитал(а) договор № {d.number} и подписываю его от имени {isClient ? (p?.legal_name ?? d.counterparty_name) : (f?.legal_name ?? tenant?.name)}.
-                К договору будут приложены {isClient ? 'ваши' : 'фабричные'} подпись и печать из профиля, время и подписант фиксируются.</span>
+                К договору будут приложены {isClient ? 'ваши' : 'фабричные'} подпись и печать из профиля, если загружены; время и подписант фиксируются.</span>
             </label>
             <div><button className="btn primary">Подписать</button></div>
           </form>

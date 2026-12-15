@@ -239,7 +239,7 @@ export async function listDrafts(sql: Sql, tenantId: string, counterpartyId?: st
 
 /**
  * Электронное подписание: пользователь подтверждает, что подписывает текст договора,
- * к договору прикрепляются его подпись и печать на этот момент; время и подписант фиксируются.
+ * к договору прикрепляются его подпись и печать на этот момент, если загружены (пока не обязательны); время и подписант фиксируются.
  * Сначала подписывает клиент (руководитель), затем фабрика.
  */
 export async function signDraft(sql: Sql, user: Actor, number: string) {
@@ -251,18 +251,17 @@ export async function signDraft(sql: Sql, user: Actor, number: string) {
       if (user.client_role !== 'owner') throw new PortalError('Договор подписывает руководитель компании (роль «владелец»)');
       if (d.status !== 'draft') throw new PortalError('Договор уже подписан вами или отменён');
       const [p] = await tx`select sign_file_id, stamp_file_id from counterparty_profiles where counterparty_id = ${d.counterparty_id}`;
-      if (!p?.sign_file_id) throw new PortalError('Загрузите картинку подписи в «Профиль → Договор», затем подпишите');
+      // Пока подпись и печать не обязательны: если картинок нет, договор подписывается без них.
       await tx`
         update contract_drafts set status = 'client_signed', client_signed_by = ${user.user_id}, client_signed_at = now(),
-          client_sign_file_id = ${p.sign_file_id}, client_stamp_file_id = ${p.stamp_file_id}, updated_at = now()
+          client_sign_file_id = ${p?.sign_file_id ?? null}, client_stamp_file_id = ${p?.stamp_file_id ?? null}, updated_at = now()
         where id = ${d.id}`;
     } else {
       if (d.status !== 'client_signed') throw new PortalError(d.status === 'draft' ? 'Сначала договор подписывает клиент' : 'Договор уже подписан или отменён');
       const [f] = await tx`select sign_file_id, stamp_file_id from factory_profile where tenant_id = ${user.tenant_id}`;
-      if (!f?.sign_file_id) throw new PortalError('Загрузите подпись и печать фабрики в «Справочники → Договор»');
       await tx`
         update contract_drafts set status = 'signed', factory_signed_by = ${user.user_id}, factory_signed_at = now(),
-          factory_sign_file_id = ${f.sign_file_id}, factory_stamp_file_id = ${f.stamp_file_id}, updated_at = now()
+          factory_sign_file_id = ${f?.sign_file_id ?? null}, factory_stamp_file_id = ${f?.stamp_file_id ?? null}, updated_at = now()
         where id = ${d.id}`;
       // Подписанный договор делает кандидата клиентом: он переходит на этап «Подключение» и уходит в 1С через обмен.
       const [cp] = await tx`select client_since, guid_1c from counterparties where id = ${d.counterparty_id} for update`;

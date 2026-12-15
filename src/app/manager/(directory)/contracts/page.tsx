@@ -22,7 +22,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Pr
         </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
-      {!factory?.sign_file_id && <div className="alert warn">Подпись и печать фабрики не загружены — фабрика не сможет подписать договор. <Link href="/manager/contracts/settings">Загрузить</Link></div>}
+      {!factory?.sign_file_id && <div className="alert warn">Подпись и печать фабрики не загружены — договор будет подписан без картинок подписи и печати. <Link href="/manager/contracts/settings">Загрузить</Link></div>}
       <section className="card flush"><h2>Все договоры</h2><ContractsTable rows={rows as never} showClient /></section>
       <section className="card"><h2>Составить договор</h2><CreateContractForm counterparties={cps as never} /></section>
     </div>

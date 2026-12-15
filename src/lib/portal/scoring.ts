@@ -252,7 +252,88 @@ const DELIVERY_BY_LABEL: Record<string, string> = {
   '2 раза в неделю': 'twice_week', 'по графику (1 раз в неделю)': 'weekly', 'по графику': 'weekly',
 };
 
-export type CandidateImport = { created: number; updated: number; skipped: string[] };
+export type CandidateImport = { created: number; updated: number; linked: string[]; skipped: string[] };
+
+const LEGAL_FORM = /^(тоо|ип|ао|ооо|чп|кх|пк|too|llp|ip)\s+|\s+(тоо|ип|ао|ооо|llp)$/;
+
+/** Название без формы собственности и знаков: «ТОО "Бали-2009"» и «Бали 2009» совпадают. */
+export function coreName(s: string): string {
+  let n = normName(s).replace(/[.,()\-–—_/]/g, ' ').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 3; i++) n = n.replace(LEGAL_FORM, '').trim();
+  return n;
+}
+
+type Known = { id: string; name: string; is_client: boolean; territory: string | null };
+
+/** Все контрагенты арендатора по «ядру» названия, включая псевдонимы из отчёта 1С. */
+async function knownByCore(sql: Sql, tenantId: string) {
+  const rows = await sql<(Known & { alias: string | null })[]>`
+    select cp.id, cp.name, cp.client_since is not null as is_client, a.territory, null::text as alias
+    from counterparties cp left join crm_accounts a on a.counterparty_id = cp.id
+    where cp.tenant_id = ${tenantId} and not cp.deleted
+    union all
+    select cp.id, cp.name, cp.client_since is not null, a.territory, al.name
+    from counterparty_aliases al join counterparties cp on cp.id = al.counterparty_id and not cp.deleted
+    left join crm_accounts a on a.counterparty_id = cp.id
+    where al.tenant_id = ${tenantId}`;
+  const map = new Map<string, Known[]>();
+  for (const r of rows) {
+    const k = coreName(r.alias ?? r.name);
+    if (!k) continue;
+    const list = map.get(k) ?? [];
+    if (!list.some((x) => x.id === r.id)) list.push({ id: r.id, name: r.name, is_client: r.is_client, territory: r.territory });
+    map.set(k, list);
+  }
+  return map;
+}
+
+/** Кандидат оказался действующим клиентом: журнал, контакты, заметки, анкета (если у клиента пусто), файлы, доступ
+ *  и черновики договоров переходят к клиенту, кандидат удаляется. */
+export async function mergeCandidate(sql: Sql, tenantId: string, userId: string, candidateId: string, clientId: string) {
+  return sql.begin(async (tx) => {
+    const [cand] = await tx`
+      select id, name from counterparties
+      where id = ${candidateId} and tenant_id = ${tenantId} and not deleted and source = 'portal' and guid_1c is null and client_since is null
+      for update`;
+    if (!cand) throw new PortalError('Объединить можно только кандидата');
+    const [client] = await tx`
+      select id, name from counterparties where id = ${clientId} and tenant_id = ${tenantId} and not deleted and client_since is not null`;
+    if (!client) throw new PortalError('Клиент не найден');
+
+    const [ca] = await tx`select * from crm_accounts where counterparty_id = ${candidateId}`;
+    if (ca) {
+      await tx`
+        insert into crm_accounts (counterparty_id, tenant_id, stage, territory, owner_user_id, next_action, next_action_date, contacts, notes, updated_by)
+        values (${clientId}, ${tenantId}, 'active', ${ca.territory}, ${ca.owner_user_id}, ${ca.next_action}, ${ca.next_action_date}, ${ca.contacts}, ${ca.notes}, ${userId})
+        on conflict (counterparty_id) do update set
+          territory = coalesce(crm_accounts.territory, excluded.territory),
+          owner_user_id = coalesce(crm_accounts.owner_user_id, excluded.owner_user_id),
+          next_action = coalesce(crm_accounts.next_action, excluded.next_action),
+          next_action_date = coalesce(crm_accounts.next_action_date, excluded.next_action_date),
+          contacts = coalesce(crm_accounts.contacts, excluded.contacts),
+          notes = case when crm_accounts.notes is null then excluded.notes
+                       when excluded.notes is null then crm_accounts.notes
+                       else crm_accounts.notes || E'\n' || excluded.notes end,
+          updated_by = excluded.updated_by, updated_at = now()`;
+    }
+    const [cp] = await tx`select business from counterparty_profiles where counterparty_id = ${candidateId}`;
+    if (cp && cp.business && Object.keys(cp.business).length) {
+      await tx`
+        insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+        values (${clientId}, ${tenantId}, ${cp.business}, ${userId})
+        on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()
+          where counterparty_profiles.business = '{}'::jsonb`;
+    }
+    await tx`update crm_activities set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
+    await tx`update counterparty_files set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
+    await tx`update contract_drafts set counterparty_id = ${clientId} where counterparty_id = ${candidateId} and status <> 'signed'`;
+    await tx`update profiles set counterparty_id = ${clientId} where counterparty_id = ${candidateId}`;
+    await tx`update counterparties set deleted = true, updated_at = now() where id = ${candidateId}`;
+    await tx`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+             values (${tenantId}, ${clientId}, 'stage', ${`Объединён с кандидатом «${cand.name}»: оценка и журнал перенесены`}, ${userId})`;
+    return { candidate: cand.name as string, client: client.name as string };
+  });
+}
 
 /** Лист «Оценка дистрибьюторов»: строка заголовков с колонками «Город» и «Название дистрибьютора», ниже — кандидаты.
  *  Каждый кандидат — контрагент портала (без кода 1С) на этапе «Новый кандидат», город — его территория.
@@ -280,7 +361,8 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
   if (!head) throw new PortalError('Не нашли строку заголовков с колонками «Город» и «Название дистрибьютора» — загрузите лист по шаблону «Оценка дистрибьюторов»');
   const at = (row: Cell[], k: string) => (head.idx[k] === undefined ? undefined : row[head.idx[k]]);
 
-  const res: CandidateImport = { created: 0, updated: 0, skipped: [] };
+  const res: CandidateImport = { created: 0, updated: 0, linked: [], skipped: [] };
+  const known = await knownByCore(sql, user.tenant_id);
   for (let r = head.row + 1; r < grid.length; r++) {
     const row = grid[r] ?? [];
     const city = str(at(row, 'city'));
@@ -307,13 +389,33 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
     if (delText && !del) comment = [comment, `Доставка: ${delText}`].filter(Boolean).join('\n');
     const contacts = str(at(row, 'contacts')).slice(0, 1000) || null;
 
-    const [old] = await sql`
-      select cp.id, cp.client_since is not null as is_client from counterparties cp
-      left join crm_accounts a on a.counterparty_id = cp.id
-      where cp.tenant_id = ${user.tenant_id} and not cp.deleted
-        and lower(cp.name) = lower(${name}) and lower(coalesce(a.territory, '')) = lower(${city})`;
     const notes = comment.slice(0, 3000) || null;
-    if (old?.is_client) { res.skipped.push(`${name} (${city}): уже клиент — анкету ведёт клиент в профиле`); continue; }
+    const same = known.get(coreName(name)) ?? [];
+    const inCity = (k: Known) => normName(k.territory ?? '') === normName(city);
+    const clients = same.filter((k) => k.is_client);
+    if (clients.length) {
+      // Действующий клиент — не кандидат: оценка ложится в его карточку, дубль-кандидат (если загружали раньше) объединяется.
+      const client = clients.length === 1 ? clients[0] : clients.find(inCity);
+      if (!client) { res.skipped.push(`${name} (${city}): несколько клиентов с таким названием — внесите оценку в карточке нужного`); continue; }
+      for (const dup of same.filter((k) => !k.is_client)) await mergeCandidate(sql, user.tenant_id, user.user_id, dup.id, client.id);
+      await sql`
+        insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
+        values (${client.id}, ${user.tenant_id}, 'active', ${city.slice(0, 200)}, ${contacts}, ${notes}, ${user.user_id})
+        on conflict (counterparty_id) do update set
+          territory = coalesce(crm_accounts.territory, excluded.territory),
+          contacts = coalesce(crm_accounts.contacts, excluded.contacts),
+          notes = coalesce(crm_accounts.notes, excluded.notes),
+          updated_by = excluded.updated_by, updated_at = now()`;
+      // Анкету, которую клиент или менеджер уже заполнили на портале, файл не перезаписывает.
+      await sql`
+        insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+        values (${client.id}, ${user.tenant_id}, ${sql.json(b)}, ${user.user_id})
+        on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()
+          where counterparty_profiles.business = '{}'::jsonb`;
+      res.linked.push(client.name === name ? client.name : `${name} → ${client.name}`);
+      continue;
+    }
+    const old = same.find(inCity);
     let id: string;
     if (old) {
       id = old.id;
@@ -326,6 +428,7 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
       const [cp] = await sql`
         insert into counterparties (tenant_id, name, source, client_since) values (${user.tenant_id}, ${name.slice(0, 200)}, 'portal', null) returning id`;
       id = cp.id;
+      known.set(coreName(name), [...same, { id, name, is_client: false, territory: city }]);
       await sql`
         insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
         values (${id}, ${user.tenant_id}, 'lead', ${city.slice(0, 200)}, ${contacts}, ${notes}, ${user.user_id})`;
@@ -338,6 +441,6 @@ export async function importCandidates(sql: Sql, user: Actor, form: FormData): P
       values (${id}, ${user.tenant_id}, ${sql.json(b)}, ${user.user_id})
       on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()`;
   }
-  if (!res.created && !res.updated && !res.skipped.length) throw new PortalError('В файле нет строк с названием дистрибьютора');
+  if (!res.created && !res.updated && !res.linked.length && !res.skipped.length) throw new PortalError('В файле нет строк с названием дистрибьютора');
   return res;
 }

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { candidateDelete } from '@/app/actions/candidates';
+import { candidateDelete, candidateMerge } from '@/app/actions/candidates';
 import { crmSaveProfile } from '@/app/actions/crm';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
@@ -9,7 +9,7 @@ import { Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDateTime } from '@/lib/money';
-import { CITIES, getWeights, ratedList } from '@/lib/portal/scoring';
+import { CITIES, coreName, getWeights, ratedList } from '@/lib/portal/scoring';
 import { normName } from '@/lib/tabular';
 
 /** Вкладка «Оценка и анкета» единой карточки: балл по шаблону оценки, анкета 1–9, контакты и заметки 10–11. */
@@ -36,6 +36,14 @@ export default async function CardProfile({ params, searchParams }: {
     where cp.id = ${id}`;
   const cities = [...new Set([...CITIES, ...all.map((r) => r.city).filter((c) => c !== 'Город не указан')])];
   const editableName = info.source === 'portal' && !info.guid_1c;
+  const isCandidate = !info.is_client && info.source === 'portal';
+  // Кандидат может оказаться действующим клиентом: похожие по названию — первыми.
+  const clients = isCandidate
+    ? (await sql<{ id: string; name: string }[]>`
+        select id, name from counterparties where tenant_id = ${user.tenant_id} and not deleted and client_since is not null order by name`)
+        .map((c) => ({ ...c, similar: (() => { const a = coreName(c.name), b = coreName(info.name); return !!a && !!b && (a.includes(b) || b.includes(a)); })() }))
+        .sort((x, y) => Number(y.similar) - Number(x.similar))
+    : [];
 
   return (
     <div className="stack">
@@ -90,7 +98,22 @@ export default async function CardProfile({ params, searchParams }: {
         </div>
       </form>
 
-      {!info.is_client && info.source === 'portal' && (
+      {isCandidate && clients.length > 0 && (
+        <form action={candidateMerge} className="card" style={{ marginBottom: 12 }}>
+          <input type="hidden" name="id" value={id} />
+          <h3 style={{ marginTop: 0 }}>Это наш действующий клиент?</h3>
+          <p className="muted">Оценка, анкета (если у клиента она пустая), контакты, заметки, журнал и файлы перейдут в карточку клиента, кандидат исчезнет из воронки.</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select name="client" required defaultValue={clients[0].similar ? clients[0].id : ''}>
+              <option value="" disabled>Выберите клиента</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.similar ? '★ ' : ''}{c.name}</option>)}
+            </select>
+            <ConfirmButton className="btn small" title="Объединить с клиентом?" message={`«${info.name}» станет частью карточки выбранного клиента. Отменить нельзя.`} confirmLabel="Объединить">Объединить с клиентом</ConfirmButton>
+          </div>
+        </form>
+      )}
+
+      {isCandidate && (
         <form action={candidateDelete}>
           <input type="hidden" name="id" value={id} />
           <ConfirmButton className="btn small" tone="danger" title="Удалить кандидата?" message={`«${info.name}» пропадёт из воронки и рейтинга. Если просто не договорились — лучше этап «Отказ».`} confirmLabel="Удалить">Удалить кандидата</ConfirmButton>

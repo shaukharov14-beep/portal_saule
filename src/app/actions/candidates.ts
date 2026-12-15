@@ -5,7 +5,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith, safeBack } from '@/lib/portal/context';
 import { PortalError } from '@/lib/portal/orders';
-import { importCandidates, resetWeights, saveWeights } from '@/lib/portal/scoring';
+import { importCandidates, mergeCandidate, resetWeights, saveWeights } from '@/lib/portal/scoring';
 
 const LIST = '/manager/sales/candidates';
 
@@ -37,13 +37,25 @@ export async function candidateDelete(form: FormData) {
   });
 }
 
+export async function candidateMerge(form: FormData) {
+  const u = await requireManager();
+  const id = String(form.get('id') ?? '');
+  const client = String(form.get('client') ?? '');
+  await run(`/manager/sales/client/${id}/profile`, async () => {
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(client)) throw new PortalError('Выберите клиента');
+    const r = await mergeCandidate(db(), u.tenant_id, u.user_id, id, client);
+    return { ok: `«${r.candidate}» объединён с клиентом «${r.client}»`, to: `/manager/sales/client/${client}/profile` };
+  });
+}
+
 export async function candidatesImport(form: FormData) {
   const u = await requireManager();
   await run(LIST, async () => {
     const r = await importCandidates(db(), u, form);
-    const head = `Загружено: новых ${r.created}, обновлено ${r.updated}.`;
-    if (!r.skipped.length) return head;
-    return `${head} Пропущено ${r.skipped.length}: ${r.skipped.slice(0, 8).join('; ')}`;
+    let msg = `Загружено: новых кандидатов ${r.created}, обновлено ${r.updated}.`;
+    if (r.linked.length) msg += ` Уже клиенты — оценка внесена в их карточки (${r.linked.length}): ${r.linked.slice(0, 10).join('; ')}${r.linked.length > 10 ? '…' : ''}.`;
+    if (r.skipped.length) msg += ` Пропущено ${r.skipped.length}: ${r.skipped.slice(0, 8).join('; ')}`;
+    return msg;
   });
 }
 

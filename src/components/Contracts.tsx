@@ -1,8 +1,10 @@
 import Link from 'next/link';
 import { contractCreate, counterpartySeal } from '@/app/actions/contracts';
 import { Empty } from '@/components/ui';
+import { readTerms, termsShort } from '@/lib/portal/terms';
 import { fmtDate } from '@/lib/money';
 import { CONTRACT_STATUS } from '@/lib/portal/contracts';
+import { ContractTermsFields } from '@/components/ContractTermsFields';
 
 type Row = Record<string, any>;
 
@@ -16,9 +18,13 @@ export function ContractsTable({ rows, showClient }: { rows: Row[]; showClient?:
           const st = CONTRACT_STATUS[r.status];
           return (
             <tr key={r.number}>
-              <td><Link href={`/contract/${encodeURIComponent(r.number)}`}>{r.number}</Link><div className="small muted">{r.title}</div></td>
+              <td><Link href={`/contract/${encodeURIComponent(r.number)}`}>{r.number}</Link><div className="small muted">{r.title}</div>
+                {readTerms(r.terms) && <div className="small muted">{termsShort(readTerms(r.terms)!)}</div>}</td>
               {showClient && <td><Link href={`/manager/sales/client/${r.counterparty_id}/documents`}>{r.counterparty_name}</Link></td>}
-              <td><span className={`badge ${st.tone === 'muted' ? '' : st.tone}`}>{st.label}</span></td>
+              <td><span className={`badge ${st.tone === 'muted' ? '' : st.tone}`}>{st.label}</span>
+                {r.status === 'signed' && (r.channel_id
+                  ? <div className="small muted">тип цен {r.channel_code}{r.price_set === 'manual' ? ' (вручную)' : ''}</div>
+                  : readTerms(r.terms) && <div><span className="badge warn">назначить тип цен</span></div>)}</td>
               <td className="hide-sm nowrap">{fmtDate(r.created_at)}</td>
               <td className="hide-sm nowrap">{r.factory_signed_at ? fmtDate(r.factory_signed_at) : '—'}</td>
               <td className="hide-sm nowrap">{r.original_received_at ? fmtDate(r.original_received_at) : '—'}</td>
@@ -30,8 +36,8 @@ export function ContractsTable({ rows, showClient }: { rows: Row[]; showClient?:
   );
 }
 
-/** Форма составления договора: условия оплаты и доставки, остальное — из анкеты. */
-export function CreateContractForm({ counterparties, counterpartyId, defaults }: { counterparties?: Row[]; counterpartyId?: string; defaults?: { payment: string; delivery: string } }) {
+/** Форма составления договора: тип и условия работы; реквизиты — из анкеты клиента. */
+export function CreateContractForm({ counterparties, counterpartyId }: { counterparties?: Row[]; counterpartyId?: string }) {
   return (
     <form action={contractCreate} className="stack" style={{ gap: 10 }}>
       {counterpartyId ? <input type="hidden" name="counterparty_id" value={counterpartyId} /> : (
@@ -45,14 +51,13 @@ export function CreateContractForm({ counterparties, counterpartyId, defaults }:
           </label>
         </>
       )}
-      <label className="field">Условия оплаты
-        <textarea name="payment_terms" rows={2} required maxLength={2000} defaultValue={defaults?.payment ?? 'Покупатель оплачивает Товар в течение 14 календарных дней с даты отгрузки. Кредитный лимит устанавливается Поставщиком.'} />
-      </label>
-      <label className="field">Условия доставки
-        <textarea name="delivery_terms" rows={2} required maxLength={2000} defaultValue={defaults?.delivery ?? 'Доставка транспортом Поставщика до склада Покупателя или самовывоз со склада Поставщика в г. Тараз — по выбору Покупателя в заказе.'} />
-      </label>
-      <div><button className="btn primary">Составить договор из анкеты</button></div>
-      <p className="small muted" style={{ margin: 0 }}>Реквизиты подставляются из анкеты клиента и реквизитов фабрики. Текст фиксируется — дальше договор подписывает руководитель клиента, затем фабрика.</p>
+      <ContractTermsFields />
+      <div><button className="btn primary">Составить договор</button></div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Реквизиты подставляются из анкеты клиента и реквизитов фабрики, условия — в текст договора. Дальше договор подписывает руководитель клиента,
+        затем фабрика. После подписания портал по условиям сам назначает тип цен (канал) и открывает клиенту каталог;
+        если подходящего канала нет — тип цен назначает менеджер.
+      </p>
     </form>
   );
 }

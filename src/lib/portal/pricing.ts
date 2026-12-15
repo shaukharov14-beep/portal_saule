@@ -4,6 +4,7 @@ import type { Sql, Tx } from '../db';
 import { fmtDate } from '../money';
 import { findHeader, normName, readTableSheets, TableError, toDecimal, type Cell } from '../tabular';
 import { PortalError } from './orders';
+import { channelTermsFromForm, channelTermsShort, type ChannelTerms } from './terms';
 
 type Actor = { user_id: string; tenant_id: string };
 
@@ -13,19 +14,21 @@ import { channelPrice, channelSums, parseItems, type ChannelItem } from '../pric
 export type Channel = {
   id: string; code: string; name: string; items: ChannelItem[]; round_to: number;
   price_type_id: string | null; price_type_name: string | null; currency: string | null; sort: number; active: boolean;
+  terms: ChannelTerms; // при каких условиях договора канал подбирается сам
 };
 
 // ───────── Чтение ─────────
 
 export async function loadChannels(sql: Sql, tenantId: string, onlyActive = true): Promise<Channel[]> {
   const rows = await sql`
-    select c.id, c.code, c.name, c.items, c.round_to, c.price_type_id, c.sort, c.active, pt.name as price_type_name, pt.currency
+    select c.id, c.code, c.name, c.items, c.round_to, c.price_type_id, c.sort, c.active, c.terms, pt.name as price_type_name, pt.currency
     from price_channels c left join price_types pt on pt.id = c.price_type_id
     where c.tenant_id = ${tenantId} ${onlyActive ? sql`and c.active` : sql``}
     order by c.active desc, c.sort, c.code`;
   return rows.map((r) => ({
     id: r.id, code: r.code, name: r.name, items: parseItems(r.items), round_to: Number(r.round_to),
     price_type_id: r.price_type_id, price_type_name: r.price_type_name, currency: r.currency, sort: r.sort, active: r.active,
+    terms: (r.terms ?? {}) as ChannelTerms,
   }));
 }
 
@@ -288,6 +291,7 @@ export async function saveChannel(sql: Sql, user: Actor, form: FormData): Promis
   const roundTo = Number(String(form.get('round_to') ?? '0.01').replace(',', '.'));
   const priceTypeId = String(form.get('price_type_id') ?? '') || null;
   const sort = Number(form.get('sort') ?? 0) || 0;
+  const terms = channelTermsFromForm(form);
   if (id && !UUID_RE.test(id)) throw new PortalError('Канал не найден');
   if (priceTypeId && !UUID_RE.test(priceTypeId)) throw new PortalError('Тип цен 1С не найден');
   if (!code || code.length > 12) throw new PortalError('Укажите короткий код канала, например «К8»');
@@ -324,12 +328,14 @@ export async function saveChannel(sql: Sql, user: Actor, form: FormData): Promis
     const [dup] = await tx`select id from price_channels where tenant_id = ${user.tenant_id} and code = ${code} and id::text <> ${id || '-'}`;
     if (dup) throw new PortalError(`Канал с кодом «${code}» уже есть`);
     if (id) {
-      const [old] = await tx`select items, round_to from price_channels where id = ${id} and tenant_id = ${user.tenant_id}`;
+      const [old] = await tx`select items, round_to, terms from price_channels where id = ${id} and tenant_id = ${user.tenant_id}`;
       if (!old) throw new PortalError('Канал не найден');
       await tx`
         update price_channels set code = ${code}, name = ${name}, items = ${tx.json(items)}, round_to = ${roundTo},
-          price_type_id = ${priceTypeId}, sort = ${sort}, updated_at = now(), updated_by = ${user.user_id}
+          price_type_id = ${priceTypeId}, sort = ${sort}, terms = ${tx.json(terms as never)}, updated_at = now(), updated_by = ${user.user_id}
         where id = ${id}`;
+      const termsBefore = channelTermsShort(old.terms), termsAfter = channelTermsShort(terms);
+      if (termsBefore !== termsAfter) await log(tx, user, 'channel', `${code}: подбор по условиям договора — было «${termsBefore}», стало «${termsAfter}»`, { channel: id });
       const before = describe(parseItems(old.items), Number(old.round_to));
       const after = describe(items, roundTo);
       await log(tx, user, 'channel',
@@ -337,8 +343,8 @@ export async function saveChannel(sql: Sql, user: Actor, form: FormData): Promis
       return id;
     }
     const [row] = await tx`
-      insert into price_channels (tenant_id, code, name, items, round_to, price_type_id, sort, updated_by)
-      values (${user.tenant_id}, ${code}, ${name}, ${tx.json(items)}, ${roundTo}, ${priceTypeId}, ${sort}, ${user.user_id})
+      insert into price_channels (tenant_id, code, name, items, round_to, price_type_id, sort, terms, updated_by)
+      values (${user.tenant_id}, ${code}, ${name}, ${tx.json(items)}, ${roundTo}, ${priceTypeId}, ${sort}, ${tx.json(terms as never)}, ${user.user_id})
       returning id`;
     await log(tx, user, 'channel', `Новый канал ${code} «${name}»: ${describe(items, roundTo)}`, { channel: row.id });
     return row.id as string;

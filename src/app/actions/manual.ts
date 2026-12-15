@@ -64,7 +64,7 @@ export async function manualBalanceAction(form: FormData) {
 export async function publishChannelPricesAction(form: FormData) {
   await act(form, '/manager/manual/setup', async (sql, u, f) => {
     const r = await publishChannelPrices(sql, u, f);
-    return `«${r.name}»: ${r.count} поз. в каталоге${r.missing ? `. Не связаны с товарами 1С и не попали: ${r.missing}` : ''}.`;
+    return `«${r.name}»: ${r.count} поз. в каталоге.`;
   });
 }
 

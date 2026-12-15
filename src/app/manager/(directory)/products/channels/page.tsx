@@ -5,6 +5,7 @@ import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { channelPrice, channelSums, loadChannels } from '@/lib/portal/pricing';
+import { channelTermsShort } from '@/lib/portal/terms';
 
 const fmt = (v: number) => v.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
 
@@ -60,6 +61,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Pro
                       <Link href={`/manager/products/channels/${c.id}`}><strong>{c.code}</strong> {c.name}</Link>
                       {!c.active && <> <span className="badge">отключён</span></>}
                       <div className="small muted">{c.items.map((i) => `${i.name} ${fmt(i.pct)}%${i.kind === 'markup' ? ' (+к БЦЗ)' : i.invoice ? ' (в накл.)' : ''}`).join(' · ') || 'без статей — цена равна БЦЗ'}</div>
+                      <div className="small muted">Подбор по договору: {channelTermsShort(c.terms)}</div>
                     </td>
                     <td className="num">{s.markup ? `+${fmt(s.markup)}%` : '—'}</td>
                     <td className="num">{s.share ? `${fmt(s.share)}%` : '—'}</td>

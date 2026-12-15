@@ -8,7 +8,8 @@ import { recordInvoice } from '../onec/orders';
 import { upsertBalance, upsertPayment, upsertShipment } from '../onec/documents';
 import { ExchangeError } from '../onec/http';
 import { todayKz } from '../money';
-import { channelPrice, loadChannels } from './pricing';
+import { unitWeight } from './salesreport';
+import { channelPrice, loadChannels, type Channel } from './pricing';
 import { PortalError } from './orders';
 
 type Actor = { user_id: string; tenant_id: string; full_name: string };
@@ -236,29 +237,53 @@ export const channelPriceTypeGuid = (code: string) => `portal:channel:${code}`;
 
 /**
  * Цены канала → тип цен портала «Портал: К1 …» (валюта KZT). В каталог идёт цена в накладной канала
- * (если в канале нет скидки в накладной — цена прайса). Товары берутся только связанные с номенклатурой.
+ * (если в канале нет скидки в накладной — цена прайса). Каталог = позиции прайса: позиции без товара получают товар
+ * с названием из прайса, товары вне прайса из типа цен портала убираются.
  * Публикация на дату: цены с этой даты; повтор на ту же дату перезаписывает.
  */
-export async function publishChannelPrices(sql: Sql, user: Actor, form: FormData): Promise<{ name: string; count: number; missing: number }> {
+export async function publishChannelPrices(sql: Sql, user: Actor, form: FormData): Promise<{ name: string; count: number }> {
   const channelId = text(form, 'channel_id', 36);
   if (!UUID_RE.test(channelId)) throw new PortalError('Выберите канал');
   const from = dateField(form, 'valid_from', 'дату, с которой действуют цены');
   const channels = await loadChannels(sql, user.tenant_id, false);
   const ch = channels.find((c) => c.id === channelId);
   if (!ch) throw new PortalError('Канал не найден');
+  return publishChannel(sql, user, ch, from);
+}
 
+/**
+ * Позиции прайса без товара получают товар каталога с названием из прайса (код 'price:<название>'):
+ * так клиент видит ассортимент прайса, даже если номенклатура 1С ещё не загружена или называется иначе.
+ */
+export async function ensurePriceProducts(sql: Sql | Tx, tenantId: string): Promise<number> {
+  const items = await sql`
+    select i.id, i.name, i.name_norm, i.unit from price_items i
+    where i.tenant_id = ${tenantId} and i.active and i.product_id is null`;
+  for (const i of items) {
+    const word = String(i.name).match(/[А-Яа-яЁёA-Za-z]+/)?.[0] ?? '';
+    const [p] = await sql`
+      insert into products (tenant_id, guid_1c, name, unit, group_name, weight_net)
+      values (${tenantId}, ${'price:' + i.name_norm}, ${i.name}, ${i.unit || 'шт'},
+              ${word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : null}, ${unitWeight(i.name, null)})
+      on conflict (tenant_id, guid_1c) do update set active = true, name = excluded.name, updated_at = now()
+      returning id`;
+    await sql`update price_items set product_id = ${p.id} where id = ${i.id}`;
+  }
+  return items.length;
+}
+
+export async function publishChannel(sql: Sql, user: Actor, ch: Channel, from: string): Promise<{ name: string; count: number; priceTypeId: string }> {
+  await ensurePriceProducts(sql, user.tenant_id);
   const items = await sql`
     select i.product_id, b.price as base
     from price_items i
     join lateral (select price from base_prices where item_id = i.id and valid_from <= ${from}
                   order by valid_from desc limit 1) b on true
     where i.tenant_id = ${user.tenant_id} and i.active and i.product_id is not null`;
-  const [{ n: missing }] = await sql`
-    select count(*)::int as n from price_items where tenant_id = ${user.tenant_id} and active and product_id is null`;
-  if (items.length === 0) throw new PortalError('Нет позиций прайса с базовой ценой на эту дату, связанных с товарами 1С');
+  if (items.length === 0) throw new PortalError('Нет позиций прайса с базовой ценой на эту дату — загрузите прайс в «Справочники → Товары»');
 
   const name = `Портал: ${ch.code} ${ch.name}`.slice(0, 200);
-  await sql.begin(async (tx) => {
+  const priceTypeId = await sql.begin(async (tx) => {
     const [pt] = await tx`
       insert into price_types (tenant_id, guid_1c, name, currency)
       values (${user.tenant_id}, ${channelPriceTypeGuid(ch.code)}, ${name}, 'KZT')
@@ -272,11 +297,25 @@ export async function publishChannelPrices(sql: Sql, user: Actor, form: FormData
         values (${user.tenant_id}, ${pt.id}, ${it.product_id}, ${price}, ${from})
         on conflict (tenant_id, price_type_id, product_id, valid_from) do update set price = excluded.price`;
     }
+    // Каталог = прайс: товары, которых нет в прайсе (выведенные позиции), убираем из типа цен портала.
+    const keep = items.map((it) => it.product_id as string);
+    await tx`delete from prices where tenant_id = ${user.tenant_id} and price_type_id = ${pt.id} and product_id not in ${tx(keep)}`;
     await tx`
       insert into pricing_log (tenant_id, kind, channel_id, summary, valid_from, actor)
       values (${user.tenant_id}, 'channel', ${ch.id}, ${`Цены канала ${ch.code} опубликованы в каталог портала (${items.length} поз.)`}, ${from}, ${user.user_id})`;
+    return pt.id as string;
   });
-  return { name, count: items.length, missing };
+  return { name, count: items.length, priceTypeId };
+}
+
+/** Цены канала опубликованы? Если нет — опубликовать с сегодняшнего дня. Возвращает id типа цен портала. */
+export async function ensureChannelPublished(sql: Sql, user: Actor, ch: Channel): Promise<string> {
+  const [pt] = await sql`
+    select pt.id from price_types pt
+    where pt.tenant_id = ${user.tenant_id} and pt.guid_1c = ${channelPriceTypeGuid(ch.code)}
+      and exists (select 1 from prices p where p.price_type_id = pt.id)`;
+  if (pt) return pt.id as string;
+  return (await publishChannel(sql, user, ch, todayKz())).priceTypeId;
 }
 
 /** Договор, заведённый на портале, пока договоры не приходят из 1С: по нему клиент видит каталог, заказы и сальдо. */

@@ -4,13 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { requireManager, requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
-import { cancelDraft, createDraft, markOriginal, saveClientSeal, saveFactory, saveTemplate, signDraft } from '@/lib/portal/contracts';
+import { cancelDraft, createDraft, markOriginal, saveClientSeal, saveFactory, saveTemplate, setDraftChannel, signDraft, type SignResult } from '@/lib/portal/contracts';
 import { PortalError } from '@/lib/portal/orders';
 import { saveFactoryDocs } from '@/lib/portal/shipdocs';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
-async function run(back: string, fn: () => Promise<unknown>, ok: string, next?: () => string) {
+async function run(back: string, fn: () => Promise<unknown>, ok: string | (() => string), next?: () => string) {
   try {
     await fn();
   } catch (e) {
@@ -18,13 +18,13 @@ async function run(back: string, fn: () => Promise<unknown>, ok: string, next?: 
     throw e;
   }
   revalidatePath('/', 'layout');
-  redirect(backWith(next ? next() : back, 'ok', ok));
+  redirect(backWith(next ? next() : back, 'ok', typeof ok === 'function' ? ok() : ok));
 }
 
 export async function contractSettings(form: FormData) {
   const u = await requireManager();
   const back = '/manager/contracts/settings';
-  if (form.get('section') === 'template') await run(back, () => saveTemplate(db(), u, form), 'Шаблон договора сохранён. Уже составленные договоры не меняются');
+  if (form.get('section') === 'template') await run(`${back}?kind=${encodeURIComponent(String(form.get('kind') ?? ''))}`, () => saveTemplate(db(), u, form), 'Шаблон договора сохранён. Уже составленные договоры не меняются');
   else if (form.get('section') === 'docs') await run(back, () => saveFactoryDocs(db(), u, form), 'Реквизиты для отгрузочных документов сохранены');
   else await run(back, () => saveFactory(db(), u, form), 'Реквизиты фабрики сохранены');
 }
@@ -45,8 +45,21 @@ const contractBack = (form: FormData) => `/contract/${encodeURIComponent(String(
 export async function contractSign(form: FormData) {
   const u = await requireUser();
   if (!form.get('agree')) redirect(backWith(contractBack(form), 'err', 'Подтвердите, что прочитали договор и подписываете его'));
-  await run(contractBack(form), () => signDraft(db(), u, String(form.get('number') ?? '')),
-    u.role === 'client' ? 'Договор подписан. Фабрика подпишет его со своей стороны' : 'Договор подписан обеими сторонами');
+  let r: SignResult = { state: 'client_signed' };
+  await run(contractBack(form), async () => { r = await signDraft(db(), u, String(form.get('number') ?? '')); }, () => {
+    if (r.state === 'client_signed') return 'Подписано. Фабрика подпишет со своей стороны — после этого откроется каталог';
+    if (r.state === 'active') return `Договор подписан обеими сторонами. Тип цен по условиям: ${r.channel}. Каталог клиента открыт`;
+    return `Договор подписан обеими сторонами. Тип цен не подобран сам (${r.reason}) — назначьте его ниже вручную`;
+  });
+}
+
+/** Менеджер назначает тип цен (канал цены) подписанному договору. */
+export async function contractChannel(form: FormData) {
+  const u = await requireManager();
+  let name = '';
+  await run(contractBack(form), async () => {
+    name = await setDraftChannel(db(), u, String(form.get('number') ?? ''), String(form.get('channel_id') ?? ''));
+  }, () => `Тип цен назначен: ${name}. Каталог клиента открыт`);
 }
 
 export async function contractCancel(form: FormData) {

@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { kzt, num } from '@/lib/fmt';
 import { fmtDate, todayKz } from '@/lib/money';
 import { EXPENSE_KINDS } from '@/lib/portal/analytics';
+import { BONUS_BASE, bonusLabel, readTerms } from '@/lib/portal/terms';
 
 export default async function MarketingExpensesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
@@ -29,6 +30,27 @@ export default async function MarketingExpensesPage({ searchParams }: { searchPa
     order by e.period_from desc, e.created_at desc`;
   const totals = rows.reduce((a, r) => { a[r.status as 'plan' | 'fact'] += Number(r.amount_kzt); return a; }, { plan: 0, fact: 0 });
 
+  // Бонусы сетей из условий подписанных договоров портала: % от sell-in (продажи фабрики клиенту) или sell-out (продажи с полок) за год.
+  const bonusRows = await sql`
+    select d.number, d.counterparty_id, d.terms, cp.name as counterparty,
+           (select coalesce(sum(h.amount_kzt), 0) from sales_history h
+             where h.counterparty_id = d.counterparty_id and h.month between ${`${year}-01-01`} and ${`${year}-12-01`}) as sell_in,
+           (select coalesce(sum(l.amount), 0) from sellout_uploads u join sellout_lines l on l.upload_id = u.id
+             where u.counterparty_id = d.counterparty_id and u.status = 'done' and u.period_from between ${`${year}-01-01`} and ${`${year}-12-31`}) as sell_out
+    from contract_drafts d join counterparties cp on cp.id = d.counterparty_id
+    where d.tenant_id = ${user.tenant_id} and d.status = 'signed' and jsonb_array_length(coalesce(d.terms->'bonuses', '[]'::jsonb)) > 0
+      ${cpFilter ? sql`and d.counterparty_id = ${cpFilter}` : sql``}
+    order by cp.name`;
+  const bonuses = bonusRows.map((r) => {
+    const t = readTerms(r.terms)!;
+    const lines = t.bonuses.map((b) => {
+      const base = Number(b.base === 'sell_in' ? r.sell_in : r.sell_out);
+      return { ...b, baseAmount: base, accrued: Math.round(base * b.pct) / 100 };
+    });
+    return { number: r.number as string, counterparty_id: r.counterparty_id as string, counterparty: r.counterparty as string, lines, total: lines.reduce((a, l) => a + l.accrued, 0) };
+  });
+  const bonusTotal = bonuses.reduce((a, b) => a + b.total, 0);
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -38,6 +60,29 @@ export default async function MarketingExpensesPage({ searchParams }: { searchPa
         </div>
       </div>
       <Flash ok={sp.ok} error={sp.err} />
+
+      {bonuses.length > 0 && (
+        <section className="card flush">
+          <h2>Бонусы сетей по договорам за {year} год: {kzt(bonusTotal)}</h2>
+          <p className="small muted" style={{ padding: '0 20px', margin: '4px 0 12px' }}>
+            Ретро, логистический и акционный бонусы из условий договоров: процент × база за год. Sell-in — продажи фабрики клиенту (история продаж и отчёт 1С),
+            sell-out — загруженные продажи с полок. Бонусы заложены в цену канала; здесь — сколько начислено по факту.
+          </p>
+          <div className="table-wrap"><table className="data">
+            <thead><tr><th>Контрагент</th><th>Бонус</th><th className="num">База</th><th className="num">Начислено</th></tr></thead>
+            <tbody>
+              {bonuses.flatMap((b) => b.lines.map((l, i) => (
+                <tr key={`${b.number}-${i}`}>
+                  <td>{i === 0 ? <><a href={`/manager/sales/client/${b.counterparty_id}/documents`}>{b.counterparty}</a><div className="small muted">договор {b.number}</div></> : null}</td>
+                  <td>{bonusLabel(l)} {num(l.pct)}%<div className="small muted">{BONUS_BASE[l.base]}</div></td>
+                  <td className="num">{l.baseAmount ? kzt(l.baseAmount) : <span className="muted">нет данных</span>}</td>
+                  <td className="num">{kzt(l.accrued)}</td>
+                </tr>
+              )))}
+            </tbody>
+          </table></div>
+        </section>
+      )}
 
       <section className="card">
         <h2>Добавить затраты</h2>

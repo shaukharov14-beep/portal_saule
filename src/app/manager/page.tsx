@@ -89,6 +89,12 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
                 from orders where tenant_id = ${user.tenant_id}`
     : [{ to_invoice: 0, to_ship: 0 }];
   const manualTodo = manual.to_invoice + manual.to_ship;
+  // Подписанные договоры, которым портал не подобрал тип цен сам: каталог клиента закрыт, пока менеджер не назначит.
+  const noPrice = await sql`
+    select d.number, cp.name as counterparty from contract_drafts d join counterparties cp on cp.id = d.counterparty_id
+    where d.tenant_id = ${user.tenant_id} and d.status = 'signed' and d.channel_id is null and d.terms <> '{}'::jsonb
+      and not exists (select 1 from contracts c where c.counterparty_id = d.counterparty_id and c.active)
+    order by d.factory_signed_at`;
 
   const t = d.totals;
   const periodLabel = (m: number) => (m === 1 ? 'январь' : `январь–${MONTHS_FULL[m - 1]}`);
@@ -102,7 +108,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
   const costCov = t.cost_coverage;
   const marginState: 'ok' | 'approx' | 'none' = t.margin_pct === null || costCov === null || costCov < COST_MIN ? 'none' : costCov < COST_OK ? 'approx' : 'ok';
   const approx = marginState === 'approx' ? '≈ ' : '';
-  const todo = waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0) + (manualTodo ? 1 : 0);
+  const todo = noPrice.length + waiting.length + errors.length + overdue.length + steps.length + (stale ? 1 : 0) + (manualTodo ? 1 : 0);
 
   // Последний месяц периода.
   const lm = d.months[through - 1];
@@ -245,6 +251,17 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
           <div className="card flush decide" aria-labelledby="decide-h">
             <h3 id="decide-h" className="card-h">Требует решения<span className="count">{todo}</span></h3>
 <div className="decide-groups">
+            {noPrice.length > 0 && (
+              <div className="decide-group">
+                <h3>Назначить тип цен</h3>
+                {noPrice.map((d) => (
+                  <p key={d.number} className="decide-line">
+                    {d.counterparty}: договор {d.number} подписан, тип цен по условиям не подобран — каталог клиента закрыт.
+                    {' '}<Link href={`/contract/${encodeURIComponent(d.number)}`}>Назначить</Link>
+                  </p>
+                ))}
+              </div>
+            )}
             {waiting.length > 0 && (
               <div className="decide-group">
                 <h3>Заказы ждут подтверждения</h3>

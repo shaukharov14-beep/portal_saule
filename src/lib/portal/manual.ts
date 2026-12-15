@@ -8,7 +8,7 @@ import { recordInvoice } from '../onec/orders';
 import { upsertBalance, upsertPayment, upsertShipment } from '../onec/documents';
 import { ExchangeError } from '../onec/http';
 import { todayKz } from '../money';
-import { channelPrice, loadChannels, type Channel } from './pricing';
+import { channelPrice, loadChannels } from './pricing';
 import { PortalError } from './orders';
 
 type Actor = { user_id: string; tenant_id: string; full_name: string };
@@ -236,8 +236,7 @@ export const channelPriceTypeGuid = (code: string) => `portal:channel:${code}`;
 
 /**
  * Цены канала → тип цен портала «Портал: К1 …» (валюта KZT). В каталог идёт цена в накладной канала
- * (если в канале нет скидки в накладной — цена прайса). Товары берутся только связанные с номенклатурой
- * («Товары → Сверка с отчётом 1С»); товары, которых больше нет в ассортименте, из типа цен портала убираются.
+ * (если в канале нет скидки в накладной — цена прайса). Товары берутся только связанные с номенклатурой.
  * Публикация на дату: цены с этой даты; повтор на ту же дату перезаписывает.
  */
 export async function publishChannelPrices(sql: Sql, user: Actor, form: FormData): Promise<{ name: string; count: number; missing: number }> {
@@ -247,27 +246,7 @@ export async function publishChannelPrices(sql: Sql, user: Actor, form: FormData
   const channels = await loadChannels(sql, user.tenant_id, false);
   const ch = channels.find((c) => c.id === channelId);
   if (!ch) throw new PortalError('Канал не найден');
-  return publishChannel(sql, user, ch, from);
-}
 
-/**
- * После изменения ассортимента (связи с отчётом 1С) — привести уже опубликованные каналы к ассортименту:
- * новым товарам — цена канала с сегодняшнего дня, убранные — из каталога. Цены прежних позиций не трогаются
- * (их меняет только «Опубликовать цены»). Возвращает число каналов.
- */
-export async function republishPortalCatalogs(sql: Sql, user: Actor): Promise<number> {
-  const channels = await loadChannels(sql, user.tenant_id, false);
-  const types = await sql`select guid_1c from price_types where tenant_id = ${user.tenant_id} and guid_1c like 'portal:channel:%'`;
-  const published = new Set(types.map((t) => t.guid_1c as string));
-  let n = 0;
-  for (const ch of channels) {
-    if (!published.has(channelPriceTypeGuid(ch.code))) continue;
-    try { await publishChannel(sql, user, ch, todayKz(), true); n++; } catch (e) { if (!(e instanceof PortalError)) throw e; }
-  }
-  return n;
-}
-
-async function publishChannel(sql: Sql, user: Actor, ch: Channel, from: string, assortmentOnly = false) {
   const items = await sql`
     select i.product_id, b.price as base
     from price_items i
@@ -285,35 +264,13 @@ async function publishChannel(sql: Sql, user: Actor, ch: Channel, from: string, 
       values (${user.tenant_id}, ${channelPriceTypeGuid(ch.code)}, ${name}, 'KZT')
       on conflict (tenant_id, guid_1c) do update set name = excluded.name, updated_at = now()
       returning id`;
-    const had = new Set(assortmentOnly
-      ? (await tx`select distinct product_id from prices where tenant_id = ${user.tenant_id} and price_type_id = ${pt.id}`).map((r) => r.product_id as string)
-      : []);
-    let added = 0;
     for (const it of items) {
-      if (had.has(it.product_id)) continue;
-      added++;
       const p = channelPrice(Number(it.base), ch.items, ch.round_to);
       const price = p.invoice ?? p.list;
       await tx`
         insert into prices (tenant_id, price_type_id, product_id, price, valid_from)
         values (${user.tenant_id}, ${pt.id}, ${it.product_id}, ${price}, ${from})
         on conflict (tenant_id, price_type_id, product_id, valid_from) do update set price = excluded.price`;
-    }
-    // Каталог = ассортимент прайса, связанный с отчётом 1С: товары, которых в нём больше нет, убираем из типа цен портала.
-    const keep = assortmentOnly
-      ? (await tx`select product_id from price_items where tenant_id = ${user.tenant_id} and active and product_id is not null`).map((r) => r.product_id as string)
-      : items.map((it) => it.product_id as string);
-    const removed = await tx`
-      delete from prices where tenant_id = ${user.tenant_id} and price_type_id = ${pt.id} and product_id not in ${tx(keep)}
-      returning product_id`;
-    if (assortmentOnly) {
-      const gone = new Set(removed.map((r) => r.product_id as string)).size;
-      if (added || gone) {
-        await tx`
-          insert into pricing_log (tenant_id, kind, channel_id, summary, valid_from, actor)
-          values (${user.tenant_id}, 'channel', ${ch.id}, ${`Ассортимент каталога ${ch.code} приведён к отчёту 1С: добавлено ${added}, убрано ${gone}`}, ${from}, ${user.user_id})`;
-      }
-      return;
     }
     await tx`
       insert into pricing_log (tenant_id, kind, channel_id, summary, valid_from, actor)

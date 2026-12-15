@@ -55,7 +55,7 @@ export default async function ManualSetupPage({ searchParams }: { searchParams: 
         <h2>1. Цены в каталоге</h2>
         <p className="small muted">
           Цены канала из «Товары → Каналы и расчёт цены» становятся типом цен «Портал: К… ». Клиент видит цену в накладной канала.
-          Попадают только позиции прайса, связанные с товаром из отчёта 1С (<Link href="/manager/products/match">«Товары → Сверка с отчётом 1С»</Link>) — так ассортимент в заказах совпадает с отчётом; остальные из каталога убираются. После изменения БЦЗ, канала или связей опубликуйте снова.
+          Попадают только позиции прайса, связанные с товаром 1С. После изменения БЦЗ или канала опубликуйте снова.
         </p>
         {channels.length === 0 ? <Empty>Нет каналов. <Link href="/manager/products/channels">Настроить каналы</Link></Empty> : (
           <form action={publishChannelPricesAction} className="form-grid">

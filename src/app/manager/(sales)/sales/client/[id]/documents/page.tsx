@@ -13,6 +13,7 @@ import { listAgreements } from '@/lib/portal/agreements';
 import { imageDataUri, listDrafts } from '@/lib/portal/contracts';
 import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
 import { onecRetryCounterparty } from '@/app/actions/crm';
+import { createPortalContractAction } from '@/app/actions/manual';
 import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
 
 /** Вкладка «Документы и доступ» единой карточки: договоры 1С и портала, взаиморасчёты, доступ, анкета компании, файлы. */
@@ -50,6 +51,15 @@ export default async function ClientCard({ params, searchParams }: {
   const drafts = await listDrafts(sql, user.tenant_id, id);
   const [seal, stamp] = await Promise.all([imageDataUri(sql, user.tenant_id, anketa?.sign_file_id), imageDataUri(sql, user.tenant_id, anketa?.stamp_file_id)]);
   const openDraft = drafts.some((d) => d.status === 'draft' || d.status === 'client_signed');
+  // Договор с условиями (тип цен, отсрочка, лимит) — без него каталог пустой. Пока 1С не подключена, заводится здесь.
+  const hasActive = contracts.some((c) => c.active);
+  const signed = drafts.find((d) => d.status === 'signed');
+  const priceTypes = hasActive ? [] : await sql`
+    select pt.id, pt.name, pt.currency from price_types pt
+    where pt.tenant_id = ${user.tenant_id} and exists (select 1 from prices p where p.price_type_id = pt.id)
+    order by (pt.guid_1c like 'portal:%') desc, pt.name`;
+  const signedDate = signed?.factory_signed_at
+    ? new Date(signed.factory_signed_at as Date).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }) : '';
 
   return (
     <div className="stack">
@@ -64,7 +74,7 @@ export default async function ClientCard({ params, searchParams }: {
       {info.is_client && !cp.guid_1c && (
         <div className={`alert ${cp.onec_error ? 'bad' : 'warn'}`}>
           {cp.onec_error ? <>1С не смогла создать контрагента: {cp.onec_error}. Исправьте реквизиты в анкете клиента и повторите.</>
-            : <>Клиент заведён на портале и ждёт создания в 1С: 1С заберёт его при следующем обмене (каждые 2 минуты). Каталог и заказы откроются, когда из 1С придёт договор с типом цен.</>}
+            : <>Клиент заведён на портале и ждёт создания в 1С: 1С заберёт его при следующем обмене (каждые 2 минуты). Каталог и заказы откроются, когда появится договор с типом цен: из 1С или заведите условия ниже.</>}
           {cp.onec_error && (
             <form action={onecRetryCounterparty} style={{ marginTop: 8 }}>
               <input type="hidden" name="counterparty_id" value={id} />
@@ -76,8 +86,8 @@ export default async function ClientCard({ params, searchParams }: {
       <Flash ok={sp.ok} error={sp.err} />
 
       <section className="card flush">
-        <h2>Договоры 1С и взаиморасчёты</h2>
-        {contracts.length === 0 ? <Empty>Договоров из 1С нет — без них контрагент не видит каталог. Договор на портале составляется ниже, в 1С он появится после обмена.</Empty> : (
+        <h2>Договоры с условиями и взаиморасчёты</h2>
+        {contracts.length === 0 ? <Empty>Договоров с условиями нет — без них контрагент не видит каталог. {info.is_client ? 'Заведите условия договора ниже или дождитесь договора из 1С.' : 'Сначала договор на портале подписывают клиент и фабрика.'}</Empty> : (
           <div className="table-wrap"><table className="data">
             <thead><tr><th>Договор</th><th className="hide-sm">Тип цен</th><th className="num">Лимит</th><th className="num">Долг</th><th className="num">Просрочено</th><th className="hide-sm">Сальдо на</th></tr></thead>
             <tbody>
@@ -93,6 +103,37 @@ export default async function ClientCard({ params, searchParams }: {
               ))}
             </tbody>
           </table></div>
+        )}
+        {info.is_client && !hasActive && (
+          <div style={{ padding: 20 }}>
+            <strong className="small">Условия договора — чтобы клиент видел каталог и мог заказывать</strong>
+            <p className="small muted" style={{ margin: '4px 0 10px' }}>
+              Пока 1С не подключена, договор с условиями заводится на портале. Отсрочка 0 — предоплата, лимит пусто — без лимита.
+              Когда договор придёт из 1С, этот закройте в «1С вручную → Подключение клиента».
+            </p>
+            {priceTypes.length === 0 ? <p className="small">Нет типов цен с ценами. Опубликуйте цены канала в <Link href="/manager/manual/setup">«Подключение клиента»</Link> (шаг 1).</p> : (
+              <form action={createPortalContractAction} className="form-grid">
+                <input type="hidden" name="counterparty_id" value={id} />
+                <input type="hidden" name="back" value={back} />
+                <label className="field">№ договора<input name="number" required maxLength={100} defaultValue={signed?.number ?? ''} /></label>
+                <label className="field">Дата<input type="date" name="contract_date" defaultValue={signedDate} /></label>
+                <label className="field">Валюта
+                  <select name="currency" defaultValue="KZT">
+                    {['KZT', 'USD', 'RUB', 'CNY'].map((c) => <option key={c}>{c}</option>)}
+                  </select>
+                </label>
+                <label className="field">Тип цен
+                  <select name="price_type_id" required defaultValue="">
+                    <option value="" disabled>Выберите</option>
+                    {priceTypes.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.currency}</option>)}
+                  </select>
+                </label>
+                <label className="field">Отсрочка, дней<input name="payment_delay_days" inputMode="numeric" defaultValue="0" /></label>
+                <label className="field">Кредитный лимит<input name="credit_limit" inputMode="decimal" placeholder="без лимита" /></label>
+                <div><button className="btn primary">Завести условия</button></div>
+              </form>
+            )}
+          </div>
         )}
       </section>
 

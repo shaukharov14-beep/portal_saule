@@ -6,12 +6,16 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { kzt, MONTHS_SHORT, num, pct, pctSigned } from '@/lib/fmt';
 import {
-  aggregate, dataSpan, growth, loadAssortment, monthly, pairMonths, NO_CHANNEL, NO_REGION, shiftMonth, val,
+  aggregate, dataSpan, growth, loadAssortment, monthEnd, pairMonths, partialMonths, series, NO_CHANNEL, NO_REGION, shiftMonth, val,
   type Agg, type Dim, type Metric, type Pair, type ProductInfo,
 } from '@/lib/portal/assortment';
 
 type SP = Record<string, string | undefined>;
 const isMonth = (s?: string) => !!s && /^\d{4}-\d{2}$/.test(s);
+const isDay = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+const dLabel = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const daysCount = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1;
 const mLabel = (m: string) => `${MONTHS_SHORT[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 const t = (kg: number) => `${num(kg / 1000, Math.abs(kg) < 10000 ? 2 : 1)} т`;
 
@@ -27,25 +31,39 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
       <div className="stack">
         <div className="page-head"><div><h1>Продажи по ассортименту</h1></div></div>
         <section className="card">
-          <Empty>Истории продаж по товарам пока нет. Загрузите «Отчёт о реализации товаров» из 1С в разделе <Link href="/manager/reports/data">Отчёты → Данные и план</Link>.</Empty>
+          <Empty>Продаж по товарам пока нет. Они приходят из 1С по обмену (реализации), а при сбое или для истории — загрузкой «Отчёта о реализации товаров» в разделе <Link href="/manager/reports/data">Отчёты → Данные и план</Link>.</Empty>
         </section>
       </div>
     );
   }
 
-  // Период по умолчанию — последние 12 загруженных месяцев.
+  // Период: по месяцам (по умолчанию последние 12 месяцев с данными, сравнение с теми же месяцами годом раньше)
+  // или с даты по дату (по умолчанию с 1-го числа по последний день с продажами, без сравнения).
+  const byDay = sp.p === 'day';
   const last = span.last.slice(0, 7);
+  const dayTo = isDay(sp.to) ? sp.to! : span.lastDay;
+  const dayFrom0 = isDay(sp.from) ? sp.from! : `${dayTo.slice(0, 7)}-01`;
+  const dayFrom = dayFrom0 > dayTo ? dayTo : dayFrom0;
   const to = isMonth(sp.to) ? sp.to! : last;
   const fromDefault = shiftMonth(`${to}-01`, -11).slice(0, 7);
   const from0 = isMonth(sp.from) ? sp.from! : fromDefault < span.first.slice(0, 7) ? span.first.slice(0, 7) : fromDefault;
   const from = from0 > to ? to : from0;
+  // Период в днях для запросов.
+  const rFrom = byDay ? dayFrom : `${from}-01`;
+  const rTo = byDay ? dayTo : monthEnd(`${to}-01`);
+  const cmp = !byDay;
+  const nDays = daysCount(rFrom, rTo);
+  // Ряд в карточке товара и клиента: по дням, если период до трёх месяцев, иначе по месяцам.
+  const step: 'day' | 'month' = byDay && nDays <= 92 ? 'day' : 'month';
   const metric: Metric = sp.m === 'amount' ? 'amount' : 'kg';
   const dim: Dim = sp.dim === 'region' ? 'region' : 'channel';
   const view = sp.view === 'clients' ? 'clients' : sp.view === 'matrix' ? 'matrix' : 'products';
   const fChannel = sp.channel || '';
   const fRegion = sp.region || '';
 
-  const data = await loadAssortment(sql, user.tenant_id, `${from}-01`, `${to}-01`);
+  const data = await loadAssortment(sql, user.tenant_id, rFrom, rTo,
+    cmp ? { from: shiftMonth(`${from}-01`, -12), to: monthEnd(shiftMonth(`${to}-01`, -12)) } : undefined);
+  const cut = byDay ? await partialMonths(sql, user.tenant_id, rFrom, rTo) : [];
   const channels = [...new Set([...data.cps.values()].map((c) => c.channel))].sort();
   const regions = [...new Set([...data.cps.values()].map((c) => c.region))].sort();
   const inScope = (p: Pair) => {
@@ -60,7 +78,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
   const totalKg = pairs.reduce((s, p) => s + p.kg, 0);
   const totalAmount = pairs.reduce((s, p) => s + p.amount, 0);
 
-  const base: SP = { from, to, m: metric, dim, view, channel: fChannel || undefined, region: fRegion || undefined };
+  const base: SP = { p: byDay ? 'day' : undefined, from: byDay ? dayFrom : from, to: byDay ? dayTo : to, m: metric, dim, view, channel: fChannel || undefined, region: fRegion || undefined };
   const href = (o: SP) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...base, ...o })) if (v) q.set(k, v);
@@ -74,8 +92,11 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
     .sort(([a], [b]) => a.localeCompare(b, 'ru'))
     .map(([c, l]) => [c, l.sort((a, b) => a.name.localeCompare(b.name, 'ru'))] as const);
   const fmtV = (v: number) => (metric === 'kg' ? t(v) : kzt(v));
-  const months = monthsBetween(from, to);
+  const months = byDay ? [] : monthsBetween(from, to);
   const prevLabel = `${mLabel(shiftMonth(`${from}-01`, -12))} – ${mLabel(shiftMonth(`${to}-01`, -12))}`;
+  const periodWord = byDay ? `за ${nDays} дн.` : `за ${months.length} мес.`;
+  const growthCell = (a: { kg: number; amount: number; pkg: number; pamount: number }) =>
+    val(a, metric) > 0 && growth(a, metric) === null ? 'новый' : val(a, metric) <= 0 ? 'перестал' : pctSigned(growth(a, metric));
 
   return (
     <div className="stack">
@@ -83,25 +104,49 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
         <div>
           <h1>Продажи по ассортименту</h1>
           <p className="muted" style={{ margin: 0 }}>
-            Sell-in с завода по отчётам 1С: {mLabel(from)} – {mLabel(to)} ({months.length} мес.). Суммы с НДС, с учётом возвратов.
-            Сравнение — с теми же месяцами годом раньше ({prevLabel}).
+            {byDay ? (
+              <>Sell-in с завода по дням: {dLabel(dayFrom)} – {dLabel(dayTo)} ({nDays} дн.). Суммы с НДС. Последний день с продажами — {dLabel(span.lastDay)}.</>
+            ) : (
+              <>Sell-in с завода: {mLabel(from)} – {mLabel(to)} ({months.length} мес.). Суммы с НДС, с учётом возвратов.
+                Сравнение — с теми же месяцами годом раньше ({prevLabel}).</>
+            )}
           </p>
         </div>
       </div>
 
       <section className="card">
-      <h2>Фильтры</h2>
-      <form method="get" className="form-grid" style={{ alignItems: 'end' }}>
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+        <h2 style={{ margin: 0 }}>Фильтры</h2>
+        <nav className="seg" aria-label="Период">
+          <Link href={href({ p: undefined, from: undefined, to: undefined })} aria-current={!byDay ? 'page' : undefined}>По месяцам</Link>
+          <Link href={href({ p: 'day', from: undefined, to: undefined })} aria-current={byDay ? 'page' : undefined}>С даты по дату</Link>
+        </nav>
+      </div>
+      <form method="get" className="form-grid" style={{ alignItems: 'end', marginTop: 12 }}>
+        {byDay && <input type="hidden" name="p" value="day" />}
         <input type="hidden" name="view" value={view} />
         <input type="hidden" name="m" value={metric} />
         <input type="hidden" name="dim" value={dim} />
         {sp.cp && <input type="hidden" name="cp" value={sp.cp} />}
-        <label className="field">С месяца
-          <input type="month" name="from" defaultValue={from} min={span.first.slice(0, 7)} max={last} />
-        </label>
-        <label className="field">По месяц
-          <input type="month" name="to" defaultValue={to} min={span.first.slice(0, 7)} max={last} />
-        </label>
+        {byDay ? (
+          <>
+            <label className="field">С даты
+              <input type="date" name="from" defaultValue={dayFrom} min={span.first} />
+            </label>
+            <label className="field">По дату
+              <input type="date" name="to" defaultValue={dayTo} min={span.first} />
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="field">С месяца
+              <input type="month" name="from" defaultValue={from} min={span.first.slice(0, 7)} max={last} />
+            </label>
+            <label className="field">По месяц
+              <input type="month" name="to" defaultValue={to} min={span.first.slice(0, 7)} max={last} />
+            </label>
+          </>
+        )}
         <label className="field">Группа покупателей
           <select name="channel" defaultValue={fChannel}>
             <option value="">Все</option>
@@ -126,6 +171,12 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
         </label>
         <div><button className="btn">Показать</button></div>
       </form>
+      {cut.length > 0 && (
+        <p className="small" style={{ marginBottom: 0, color: 'var(--warn)' }}>
+          За {cut.map((m) => mLabel(m)).join(', ')} продажи загружены только по месяцу и в выбранные даты не попали.
+          Чтобы считать по дням, загрузите за эти месяцы отчёт 1С по дням в разделе <Link href="/manager/reports/data">Данные и план</Link>.
+        </p>
+      )}
       </section>
 
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
@@ -146,9 +197,9 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
 
       <div className="tiles">
         <div className="tile"><div className="label">Объём</div><div className="value">{t(totalKg)}</div>
-          <div className="hint">{metric === 'kg' && totalPrev > 0 ? `${pctSigned(total / totalPrev - 1)} к прошлому году` : `за ${months.length} мес.`}</div></div>
+          <div className="hint">{cmp && metric === 'kg' && totalPrev > 0 ? `${pctSigned(total / totalPrev - 1)} к прошлому году` : periodWord}</div></div>
         <div className="tile"><div className="label">Сумма с НДС</div><div className="value">{kzt(totalAmount)}</div>
-          <div className="hint">{metric === 'amount' && totalPrev > 0 ? `${pctSigned(total / totalPrev - 1)} к прошлому году` : totalKg > 0 ? `${num(totalAmount / totalKg)} ₸/кг` : '—'}</div></div>
+          <div className="hint">{cmp && metric === 'amount' && totalPrev > 0 ? `${pctSigned(total / totalPrev - 1)} к прошлому году` : totalKg > 0 ? `${num(totalAmount / totalKg)} ₸/кг` : '—'}</div></div>
         <div className="tile"><div className="label">Клиентов с покупками</div><div className="value">{activeCps.size}</div></div>
         <div className="tile"><div className="label">Товаров в продаже</div><div className="value">{new Set(pairs.filter((p) => p.kg > 0 || p.amount > 0).map((p) => p.product)).size}</div></div>
       </div>
@@ -165,6 +216,17 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
     </div>
   );
 
+  function SeriesBars({ rows }: { rows: { m: string; monthOnly: boolean; kg: number; amount: number }[] }) {
+    return (
+      <BarList caption={step === 'day' ? 'По дням' : 'По месяцам'} rows={rows.map((s) => ({
+        key: s.m,
+        label: step === 'day' ? (s.monthOnly ? `${mLabel(s.m)} (за месяц)` : `${s.m.slice(8, 10)}.${s.m.slice(5, 7)} ${WD[new Date(`${s.m}T00:00:00Z`).getUTCDay()]}`) : mLabel(s.m),
+        bars: [{ value: metric === 'kg' ? s.kg : s.amount }],
+        text: fmtV(metric === 'kg' ? s.kg : s.amount),
+      }))} />
+    );
+  }
+
   // ───────── Товары ─────────
   async function Products() {
     const rows = aggregate(pairs, (p) => p.product, (p) => p.cp).filter((a) => a.kg || a.amount || a.pkg || a.pamount)
@@ -177,7 +239,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
           <h2>По группам товаров</h2>
           <BarList caption="Продажи по группам товаров" rows={cats.map((c) => ({
             key: c.key, label: c.key, sub: `${c.n} SKU`, bars: [{ value: val(c, metric) }],
-            text: <>{fmtV(val(c, metric))} <span className="small muted">{pct(total ? val(c, metric) / total : null)} · {pctSigned(growth(c, metric))}</span></>,
+            text: <>{fmtV(val(c, metric))} <span className="small muted">{pct(total ? val(c, metric) / total : null)}{cmp && <> · {pctSigned(growth(c, metric))}</>}</span></>,
           }))} />
         </section>
         <section className="card flush">
@@ -190,6 +252,21 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
 
   async function ProductMonths({ rows }: { rows: Agg[] }) {
     if (!rows.length) return <Empty>Продаж за период нет.</Empty>;
+    if (byDay) {
+      return (
+        <ProductMonthTable months={[]} metric={metric} plain
+          rows={rows.map((r) => {
+            const p = data.products.get(r.key);
+            return {
+              key: r.key, href: href({ product: r.key, cp: undefined }), name: p?.name ?? '—', category: p?.category ?? '',
+              byMonth: [], tons: t(r.kg), amount: kzt(r.amount), share: pct(total ? val(r, metric) / total : null, 1), growth: '',
+              clients: `${r.n} из ${activeCps.size}`, perKg: r.kg > 0 ? num(r.amount / r.kg) : '—',
+            };
+          })}
+          totals={{ byMonth: [], tons: t(totalKg), amount: kzt(totalAmount), clients: String(activeCps.size),
+            perKg: totalKg > 0 ? num(totalAmount / totalKg) : '—', growth: '' }} />
+      );
+    }
     const mList = months.map((m) => m.slice(0, 7));
     const mIdx = new Map(mList.map((m, i) => [m, i]));
     const byProduct = new Map<string, number[]>();
@@ -239,7 +316,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
           <h2>{dim === 'region' ? 'По регионам' : 'По группам покупателей'}</h2>
           <BarList caption="Продажи по разрезу" rows={dims.map((c) => ({
             key: c.key, label: c.key, sub: `клиентов: ${c.n}`, bars: [{ value: val(c, metric) }],
-            text: <>{fmtV(val(c, metric))} <span className="small muted">{pct(total ? val(c, metric) / total : null)} · {pctSigned(growth(c, metric))}</span></>,
+            text: <>{fmtV(val(c, metric))} <span className="small muted">{pct(total ? val(c, metric) / total : null)}{cmp && <> · {pctSigned(growth(c, metric))}</>}</span></>,
           }))} />
         </section>
         <section className="card flush">
@@ -248,7 +325,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
             <div className="table-wrap"><table className="data">
               <thead><tr>
                 <th>#</th><th>Клиент</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля</th>
-                <th className="num">К прошлому году</th><th className="num" title="Сколько разных товаров клиент купил за период">SKU</th>
+                {cmp && <th className="num">К прошлому году</th>}<th className="num" title="Сколько разных товаров клиент купил за период">SKU</th>
               </tr></thead>
               <tbody>
                 {rows.map((r, i) => {
@@ -261,7 +338,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
                       <td className="num">{t(r.kg)}</td>
                       <td className="num">{kzt(r.amount)}</td>
                       <td className="num">{pct(total ? val(r, metric) / total : null, 1)}</td>
-                      <td className="num" style={{ color: g === null ? undefined : g < -0.1 ? 'var(--bad)' : g > 0.1 ? 'var(--ok)' : undefined }}>{val(r, metric) > 0 && g === null ? 'новый' : pctSigned(g)}</td>
+                      {cmp && <td className="num" style={{ color: g === null ? undefined : g < -0.1 ? 'var(--bad)' : g > 0.1 ? 'var(--ok)' : undefined }}>{val(r, metric) > 0 && g === null ? 'новый' : pctSigned(g)}</td>}
                       <td className="num">{r.n}</td>
                     </tr>
                   );
@@ -330,7 +407,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
     const buyers = new Set(byCp.filter((a) => a.kg > 0 || a.amount > 0).map((a) => a.key));
     const cpTotals = aggregate(pairs, (x) => x.cp, (x) => x.product);
     const notBuying = cpTotals.filter((a) => activeCps.has(a.key) && !buyers.has(a.key)).sort((a, b) => val(b, metric) - val(a, metric));
-    const series = await monthly(sql, user.tenant_id, `${from}-01`, `${to}-01`, { product: id, cps: [...new Set(pairs.map((x) => x.cp))] });
+    const ser = await series(sql, user.tenant_id, rFrom, rTo, { product: id, cps: [...new Set(pairs.map((x) => x.cp))], step: step });
     const sum = aggregate(mine, () => 'x', (x) => x.cp)[0];
     return (
       <>
@@ -341,18 +418,15 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
           </div>
           <p className="muted small">
             {p.category} · вес единицы {p.weight === null ? '—' : p.unit === 'кг' ? 'продаётся на кг' : `${num(p.weight, 3)} кг`}
-            {sum && <> · {t(sum.kg)}, {kzt(sum.amount)} · {pctSigned(growth(sum, metric))} к прошлому году · клиентов {buyers.size} из {activeCps.size}</>}
+            {sum && <> · {t(sum.kg)}, {kzt(sum.amount)}{cmp && <> · {pctSigned(growth(sum, metric))} к прошлому году</>} · клиентов {buyers.size} из {activeCps.size}</>}
           </p>
-          <BarList caption="По месяцам" rows={series.map((s) => ({
-            key: s.m, label: mLabel(s.m), bars: [{ value: metric === 'kg' ? Number(s.kg) : Number(s.amount) }],
-            text: fmtV(metric === 'kg' ? Number(s.kg) : Number(s.amount)),
-          }))} />
+          <SeriesBars rows={ser} />
         </section>
         <section className="card flush">
           <h2>Кто покупает</h2>
           {byCp.length === 0 ? <Empty>За период товар не покупали.</Empty> : (
             <div className="table-wrap"><table className="data">
-              <thead><tr><th>Клиент</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля</th><th className="num">К прошлому году</th></tr></thead>
+              <thead><tr><th>Клиент</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля</th>{cmp && <th className="num">К прошлому году</th>}</tr></thead>
               <tbody>{byCp.map((r) => {
                 const c = data.cps.get(r.key);
                 return (
@@ -360,7 +434,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
                     <td><Link href={href({ cp: r.key, product: undefined })}>{c?.name}</Link><div className="small muted">{c?.channel}{c && c.region !== NO_REGION ? ` · ${c.region}` : ''}</div></td>
                     <td className="num">{t(r.kg)}</td><td className="num">{kzt(r.amount)}</td>
                     <td className="num">{pct(sum && val(sum, metric) ? val(r, metric) / val(sum, metric) : null, 1)}</td>
-                    <td className="num">{val(r, metric) > 0 && growth(r, metric) === null ? 'новый' : val(r, metric) <= 0 ? 'перестал' : pctSigned(growth(r, metric))}</td>
+                    {cmp && <td className="num">{growthCell(r)}</td>}
                   </tr>
                 );
               })}</tbody>
@@ -405,7 +479,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
     const has = new Set(rows.filter((r) => r.kg > 0 || r.amount > 0).map((r) => r.key));
     const gaps = [...peerBy.values()].filter((a) => !has.has(a.key) && val(a, metric) > 0)
       .sort((a, b) => val(b, metric) - val(a, metric)).slice(0, 30);
-    const series = await monthly(sql, user.tenant_id, `${from}-01`, `${to}-01`, { cp: id });
+    const ser = await series(sql, user.tenant_id, rFrom, rTo, { cp: id, step });
     return (
       <>
         <section className="card">
@@ -415,20 +489,17 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
           </div>
           <p className="muted small">
             {c.channel} · {c.region}
-            {sum && <> · {t(sum.kg)}, {kzt(sum.amount)} · {pctSigned(growth(sum, metric))} к прошлому году · SKU {has.size}</>}
+            {sum && <> · {t(sum.kg)}, {kzt(sum.amount)}{cmp && <> · {pctSigned(growth(sum, metric))} к прошлому году</>} · SKU {has.size}</>}
             {' '}· <Link href={`/manager/sales/client/${id}`}>карточка в CRM</Link>
           </p>
-          <BarList caption="По месяцам" rows={series.map((s) => ({
-            key: s.m, label: mLabel(s.m), bars: [{ value: metric === 'kg' ? Number(s.kg) : Number(s.amount) }],
-            text: fmtV(metric === 'kg' ? Number(s.kg) : Number(s.amount)),
-          }))} />
+          <SeriesBars rows={ser} />
         </section>
         <section className="card flush">
           <h2>Что берёт</h2>
           <p className="small muted" style={{ padding: '0 20px', margin: '-6px 0 8px' }}>«В группе» — доля товара в продажах группы «{c.channel}». Если у клиента доля заметно ниже — товар недобирает.</p>
           {rows.length === 0 ? <Empty>Продаж за период нет.</Empty> : (
             <div className="table-wrap"><table className="data">
-              <thead><tr><th>Товар</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля у клиента</th><th className="num">В группе</th><th className="num">К прошлому году</th></tr></thead>
+              <thead><tr><th>Товар</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля у клиента</th><th className="num">В группе</th>{cmp && <th className="num">К прошлому году</th>}</tr></thead>
               <tbody>{rows.map((r) => {
                 const peer = peerBy.get(r.key);
                 const my = myTotal ? val(r, metric) / myTotal : null;
@@ -439,7 +510,7 @@ export default async function ManagerReportsPage({ searchParams }: { searchParam
                     <td className="num">{t(r.kg)}</td><td className="num">{kzt(r.amount)}</td>
                     <td className="num">{pct(my, 1)}</td>
                     <td className="num" style={{ color: my !== null && grp !== null && my < grp / 2 ? 'var(--bad)' : undefined }}>{pct(grp, 1)}</td>
-                    <td className="num">{val(r, metric) > 0 && growth(r, metric) === null ? 'новый' : val(r, metric) <= 0 ? 'перестал' : pctSigned(growth(r, metric))}</td>
+                    {cmp && <td className="num">{growthCell(r)}</td>}
                   </tr>
                 );
               })}</tbody>

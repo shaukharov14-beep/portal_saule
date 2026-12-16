@@ -8,6 +8,7 @@ import { PortalError } from '@/lib/portal/orders';
 import {
   addExpense, clearHistoryYear, importCosts, importHistory, removeExpense, saveSettings, setExpenseStatus, type ImportResult,
 } from '@/lib/portal/analytics';
+import { rebuildFromExchange } from '@/lib/portal/dailysales';
 import { importSalesReport, mergeCounterparty, setSalesExcluded } from '@/lib/portal/salesreport';
 import { MONTHS_SHORT } from '@/lib/fmt';
 
@@ -41,15 +42,20 @@ export async function uploadHistory(form: FormData) {
 }
 
 const monthLabel = (m: string) => `${MONTHS_SHORT[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const dayLabel = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 const money = (x: number) => `${Math.round(x).toLocaleString('ru-RU').replace(/\u00a0/g, ' ')} ₸`;
 
 export async function uploadSalesReport(form: FormData) {
   const u = await requireManager();
   await run('/manager/reports/data', async () => {
     const r = await importSalesReport(db(), u, form);
+    const period = r.byDay
+      ? `по дням ${dayLabel(r.from)} – ${dayLabel(r.to)}`
+      : `${monthLabel(r.months[0])} – ${monthLabel(r.months[r.months.length - 1])}`;
     const parts = [
-      `Отчёт загружен: ${monthLabel(r.months[0])} – ${monthLabel(r.months[r.months.length - 1])}, ${r.lines} строк, ${Math.round(r.kg / 100) / 10} т, ${money(r.amount)} с НДС.`,
+      `Отчёт загружен: ${period}, ${r.lines} строк, ${Math.round(r.kg / 100) / 10} т, ${money(r.amount)} с НДС.`,
     ];
+    if (r.byDay) parts.push('Эти дни взяты из отчёта: обмен с 1С их больше не перезаписывает.');
     if (r.newCounterparties.length) parts.push(`Новых контрагентов: ${r.newCounterparties.length}.`);
     if (r.newProducts) parts.push(`Новых товаров: ${r.newProducts}.`);
     if (r.excluded.length) parts.push(`Не учтены (исключены из анализа): ${r.excluded.map((e) => e.name).join(', ')}.`);
@@ -84,6 +90,19 @@ export async function clearHistory(form: FormData) {
   const u = await requireManager();
   const year = Number(form.get('year'));
   await run('/manager/reports/data', async () => { await clearHistoryYear(db(), u, year); return `История за ${year} год удалена`; });
+}
+
+/** Пересобрать продажи по дням из реализаций обмена; с галочкой — снять загруженные отчёты за эти дни. */
+export async function rebuildDailySales(form: FormData) {
+  const u = await requireManager();
+  const from = String(form.get('from') ?? ''), to = String(form.get('to') ?? '');
+  const drop = form.get('drop_reports') === 'on';
+  await run('/manager/reports/data', async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw new PortalError('Укажите период: с какой по какую дату');
+    const r = await rebuildFromExchange(db(), u.tenant_id, from, to, drop);
+    return `Продажи ${dayLabel(from)} – ${dayLabel(to)} пересобраны из обмена: дней с реализациями ${r.days}` +
+      (drop ? `, снято дней отчёта ${r.dropped}` : '. Дни загруженных отчётов не менялись');
+  });
 }
 
 export async function updateAnalyticsSettings(form: FormData) {

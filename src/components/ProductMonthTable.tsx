@@ -17,8 +17,10 @@ const QN = ['I', 'II', 'III', 'IV'];
  * Таблица товаров с промежуточными итогами по кварталам и месяцам — как группировка колонок в Excel:
  * уровни «Итоги / Кварталы / Месяцы» и [+]/[−] у каждого квартала.
  */
-export function ProductMonthTable({ months, metric, rows, totals }: {
+export function ProductMonthTable({ months, metric, rows, totals, plain = false }: {
   months: string[]; metric: 'kg' | 'amount'; rows: PMRow[];
+  /** Только итоги периода: без колонок по периодам и без сравнения с прошлым годом (отчёт по дням). */
+  plain?: boolean;
   totals: { byMonth: number[]; tons: string; amount: string; clients: string; perKg: string; growth: string };
 }) {
   const quarters = useMemo(() => {
@@ -75,7 +77,7 @@ export function ProductMonthTable({ months, metric, rows, totals }: {
 
   return (
     <>
-      <div className="pm-bar">
+      {!plain && <div className="pm-bar">
         <span className="small muted">Колонки:</span>
         <div className="seg" role="group" aria-label="Уровень колонок">
           <button type="button" aria-pressed={level === 1} onClick={() => setLevel(1)}>Итоги</button>
@@ -83,13 +85,13 @@ export function ProductMonthTable({ months, metric, rows, totals }: {
           <button type="button" aria-pressed={level === 3} onClick={() => setLevel(3)}>Месяцы</button>
         </div>
         {periods && <span className="small muted">По периодам — {unit}. «+» у квартала раскрывает его месяцы.</span>}
-      </div>
+      </div>}
       <div className="table-wrap"><table className="data dense pm">
         <thead><tr>
           <th>#</th><th className="pm-name">Товар</th>
-          {periodHead}
+          {!plain && periodHead}
           <th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Доля</th>
-          <th className="num">К прошлому году</th>
+          {!plain && <th className="num">К прошлому году</th>}
           <th className="num" title="Сколько клиентов покупали товар из всех клиентов с покупками">Клиентов</th>
           <th className="num hide-sm">₸/кг</th>
         </tr></thead>
@@ -98,11 +100,11 @@ export function ProductMonthTable({ months, metric, rows, totals }: {
             <tr key={r.key}>
               <td className="small muted">{i + 1}</td>
               <td className="pm-name"><Link href={r.href}>{r.name}</Link><div className="small muted">{r.category}</div></td>
-              {periodCells(r.byMonth)}
+              {!plain && periodCells(r.byMonth)}
               <td className="num">{r.tons}</td>
               <td className="num">{r.amount}</td>
               <td className="num">{r.share}</td>
-              <td className="num" style={{ color: r.growthColor }}>{r.growth}</td>
+              {!plain && <td className="num" style={{ color: r.growthColor }}>{r.growth}</td>}
               <td className="num">{r.clients}</td>
               <td className="num hide-sm">{r.perKg}</td>
             </tr>
@@ -110,11 +112,11 @@ export function ProductMonthTable({ months, metric, rows, totals }: {
         </tbody>
         <tfoot><tr>
           <td></td><td className="pm-name">Итого</td>
-          {periodCells(totals.byMonth)}
+          {!plain && periodCells(totals.byMonth)}
           <td className="num">{totals.tons}</td>
           <td className="num">{totals.amount}</td>
           <td className="num">100%</td>
-          <td className="num">{totals.growth}</td>
+          {!plain && <td className="num">{totals.growth}</td>}
           <td className="num">{totals.clients}</td>
           <td className="num hide-sm">{totals.perKg}</td>
         </tr></tfoot>

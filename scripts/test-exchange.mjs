@@ -248,6 +248,41 @@ await step('отгрузка с накладной и ТТН → «Отгруж�
   assert.deepEqual([l.n, l.s], [2, 2970]);
 });
 
+await step('реализация по обмену → продажи дня в отчётах (валюта по курсу, без НДС для экспорта)', async () => {
+  const rows = await sql`
+    select sum(weight_kg)::float kg, sum(amount)::float amount, sum(amount_net)::float net, count(*)::int n, bool_and(by_day) d
+    from sales_lines where source = 'exchange' and day = '2026-11-02'`;
+  // Вес вафель при повторной выгрузке номенклатуры не пришёл: сумма учтена, тонны — только по печенью.
+  assert.deepEqual([rows[0].n, rows[0].kg, rows[0].d], [2, 288, true]);
+  assert.ok(Math.abs(rows[0].amount - 2970 * 495.3) < 0.01, `сумма ${rows[0].amount}`);
+  assert.ok(Math.abs(rows[0].net - rows[0].amount) < 0.01);
+});
+
+await step('продажи дня: перенос даты и распроведение пересчитывают; день отчёта обмен не трогает', async () => {
+  const ship = (date, deleted = false) => post('/shipments', [
+    { guid: 'shp-day-1', number: '000501', date, contract_guid: g.ctKz, amount: 84000, currency: 'KZT', deleted,
+      lines: deleted ? [] : [{ product_guid: g.pCook, qty: 10, price: 8400, amount: 84000 }] },
+  ]);
+  const day = async (d) => (await sql`
+    select coalesce(sum(weight_kg), 0)::float kg, coalesce(sum(amount), 0)::float a, coalesce(sum(amount_net), 0)::float net
+    from sales_lines where source = 'exchange' and day = ${d}`)[0];
+  assert.deepEqual((await ship('2026-11-04')).body.accepted, ['shp-day-1']);
+  let x = await day('2026-11-04');
+  assert.deepEqual([x.kg, x.a], [48, 84000]);
+  assert.ok(Math.abs(x.net - 84000 / 1.16) < 0.01, `без НДС ${x.net}`);
+  await ship('2026-11-05');
+  assert.equal((await day('2026-11-04')).kg, 0);
+  assert.equal((await day('2026-11-05')).kg, 48);
+  await ship('2026-11-05', true);
+  assert.equal((await day('2026-11-05')).kg, 0);
+  // День закрыт загруженным отчётом 1С (ручной шлюз): реализация по обмену его не меняет.
+  const [{ id: t }] = await sql`select id from tenants limit 1`;
+  await sql`insert into sales_report_days (tenant_id, day) values (${t}, '2026-11-06')`;
+  await ship('2026-11-06');
+  assert.equal((await day('2026-11-06')).kg, 0);
+  await ship('2026-11-06', true);
+});
+
 await step('доплата → заказ «Закрыт»', async () => {
   await post('/payments', [
     { guid: 'pay-0002', date: '2026-11-05', contract_guid: g.ctExp, invoice_guid: inv.guid, amount: 1470, currency: 'USD' },

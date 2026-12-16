@@ -10,6 +10,7 @@
 import type { Sql } from '../db';
 import { normName, readTable, TableError, toDecimal, toMonth, findHeader, monthByName, type Grid } from '../tabular';
 import { salesRows } from './crm';
+import { rebuildFromExchange } from './dailysales';
 import { PortalError } from './orders';
 
 type Actor = { user_id: string; tenant_id: string };
@@ -208,8 +209,8 @@ export async function clearHistoryYear(sql: Sql, user: Actor, year: number) {
   if (!(year >= 2000 && year <= 2100)) throw new PortalError('Год указан с ошибкой');
   await sql`delete from sales_history where tenant_id = ${user.tenant_id}
     and month >= ${`${year}-01-01`} and month < ${`${year + 1}-01-01`}`;
-  await sql`delete from sales_lines where tenant_id = ${user.tenant_id}
-    and month >= ${`${year}-01-01`} and month < ${`${year + 1}-01-01`}`;
+  // Отчёты 1С за год снимаются; продажи по обмену (реализации) за год пересобираются.
+  await rebuildFromExchange(sql, user.tenant_id, `${year}-01-01`, `${year}-12-31`, true);
 }
 
 // ───────── Маркетинговые затраты ─────────

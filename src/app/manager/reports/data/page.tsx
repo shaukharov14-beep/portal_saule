@@ -1,4 +1,4 @@
-import { clearHistory, mergeCounterparties, toggleSalesExcluded, updateAnalyticsSettings, uploadHistory, uploadSalesReport } from '@/app/actions/analytics';
+import { clearHistory, mergeCounterparties, rebuildDailySales, toggleSalesExcluded, updateAnalyticsSettings, uploadHistory, uploadSalesReport } from '@/app/actions/analytics';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
@@ -6,6 +6,8 @@ import { db } from '@/lib/db';
 import { kzt, MONTHS_SHORT, num } from '@/lib/fmt';
 import { todayKz } from '@/lib/money';
 import { getSettings } from '@/lib/portal/analytics';
+import { dailySellIn, productsWithoutWeight } from '@/lib/portal/dailysales';
+import { exchangeConnected } from '@/lib/portal/manual';
 import { REPORT_GUID_PREFIX } from '@/lib/portal/salesreport';
 import { REPORT_ACCEPT, TABLE_ACCEPT } from '@/lib/tabular';
 
@@ -13,7 +15,16 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const user = await requireManager();
   const sql = db();
-  const year = Number(todayKz().slice(0, 4));
+  const today = todayKz();
+  const year = Number(today.slice(0, 4));
+  const shift = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  const [days, connected, noWeight] = await Promise.all([
+    dailySellIn(sql, user.tenant_id, shift(today, -13), today), exchangeConnected(sql, user.tenant_id),
+    productsWithoutWeight(sql, user.tenant_id, shift(today, -90)),
+  ]);
+  const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
+  const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const SRC: Record<string, string> = { exchange: 'обмен 1С', report: 'отчёт файлом', month: 'отчёт по месяцу', none: '—' };
   const settings = await getSettings(sql, user.tenant_id);
   const loaded = await sql`
     select extract(year from month)::int as y, extract(month from month)::int as m,
@@ -61,16 +72,65 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         <p className="small muted" style={{ marginBottom: 0 }}>Реализации в валюте (экспорт) считаются без НДС и пересчитываются в тенге по курсу из 1С на дату реализации.</p>
       </section>
 
+      <section className="card flush">
+        <h2>Sell-in по дням: последние 14 дней</h2>
+        <p className="small muted" style={{ padding: '0 20px', margin: '-6px 0 8px' }}>
+          Продажи дня приходят из 1С сами: каждая реализация (З-2), принятая по обмену, сразу попадает в отчёты.
+          {connected ? ' ' : ' Сейчас 1С к порталу не обращается — дни заполняются только реализациями, внесёнными вручную, и отчётами файлом. '}
+          Если за рабочий день пусто или цифры не сходятся с 1С — загрузите отчёт о реализации за эти дни ниже.
+        </p>
+        <div className="table-wrap"><table className="data">
+          <thead><tr><th>День</th><th className="num">Тонн</th><th className="num">Сумма с НДС</th><th className="num">Клиентов</th><th className="num" title="Реализаций, пришедших по обмену">Реализаций</th><th>Источник</th></tr></thead>
+          <tbody>
+            {days.map((d) => {
+              const wd = new Date(`${d.day}T00:00:00Z`).getUTCDay();
+              const empty = d.kg === 0 && d.amount === 0 && d.source !== 'month';
+              return (
+                <tr key={d.day} style={empty && wd !== 0 ? { background: 'var(--warn-soft)' } : undefined}>
+                  <td>{dmy(d.day)} <span className="small muted">{WD[wd]}</span></td>
+                  <td className="num">{d.source === 'month' ? '—' : num(d.kg / 1000, 2)}</td>
+                  <td className="num">{d.source === 'month' ? '—' : kzt(d.amount)}</td>
+                  <td className="num">{d.source === 'month' ? '—' : d.clients}</td>
+                  <td className="num">{d.docs || '—'}</td>
+                  <td className="small">{SRC[d.source]}{d.source === 'month' && <span className="muted"> — по дням не разложено</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table></div>
+        {noWeight.length > 0 && (
+          <p className="small" style={{ padding: '8px 20px 0', color: 'var(--warn)' }}>
+            У товаров нет веса — за 90 дней их сумма учтена, а тонны нет: {noWeight.map((p) => `${p.name} (${kzt(Number(p.amount))})`).join('; ')}.
+            Вес нетто передаёт 1С с номенклатурой; можно заполнить в <a href="/manager/products/packaging">Товары → Упаковка</a>,
+            затем пересобрать дни ниже.
+          </p>
+        )}
+      </section>
+
       <section className="card">
-        <h2>Отчёт 1С о реализации по ассортименту</h2>
+        <h2>Ручной импорт: отчёт 1С о реализации</h2>
         <p className="muted" style={{ marginTop: 0 }}>
-          Основной способ: «Отчёт о реализации товаров (услуг)» из 1С с группировками «Период месяц → Контрагент → Номенклатура»
-          и колонкой «Коэффициент пересчёта в кг», сохранённый как .xls или .xlsx. Из него портал заполняет историю продаж
-          по товарам и контрагентам, а недостающих контрагентов и товары добавляет в справочники.
+          Шлюз на случай сбоя обмена и для истории: «Отчёт о реализации товаров (услуг)» из 1С с группировками
+          «Период <strong>день</strong> → Контрагент → Номенклатура» (для истории можно «Период месяц») и колонкой
+          «Коэффициент пересчёта в кг», сохранённый как .xls или .xlsx. Портал разносит продажи по контрагентам и товарам,
+          а недостающих контрагентов и товары добавляет в справочники.
         </p>
         <form action={uploadSalesReport} className="form-grid">
           <label className="field">Файл отчёта (.xls или .xlsx, до 4,4 МБ)
             <input type="file" name="file" accept={REPORT_ACCEPT} required />
+          </label>
+          <label className="field">Период в отчёте
+            <select name="grain" defaultValue="auto">
+              <option value="auto">определить по файлу</option>
+              <option value="day">по дням</option>
+              <option value="month">по месяцам</option>
+            </select>
+          </label>
+          <label className="field">Отчёт за период с <span className="small muted">(по дням, необязательно)</span>
+            <input type="date" name="from" max={today} />
+          </label>
+          <label className="field">по
+            <input type="date" name="to" max={today} />
           </label>
           <div><button className="btn primary">Загрузить отчёт</button></div>
         </form>
@@ -78,7 +138,12 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
           <li>Берутся только позиции с коэффициентом пересчёта в кг; остальные (сырьё, аренда, выпечка без коэффициента) пропускаются.</li>
           <li>Вес единицы — из наименования («405 гр» → 0,405 кг), если его там нет — коэффициент 1С.</li>
           <li>Количество и сумма — с учётом возвратов; сумма с НДС. Без НДС для маржи: экспорт 0%, 2025 год — 12%, с 2026 — 16%.</li>
-          <li>Отчёт заменяет загруженное ранее за те месяцы, которые в нём есть.</li>
+          <li>Отчёт по дням заменяет всё за свои дни — продажи обмена и прежние отчёты. Дни — с первого по последний день с продажами
+            в файле; если указать период, закроются и дни без продаж внутри него (например, выходные).</li>
+          <li>Дни, загруженные отчётом, обмен больше не перезаписывает: в отчёте есть возвраты, которых нет в реализациях.
+            Вернуть дни обмену — кнопкой ниже.</li>
+          <li>Отчёт по месяцам заменяет всё за свои месяцы; по дням такие месяцы не раскладываются. Чтобы сравнивать по дням
+            прошлые периоды, загрузите их отчётом по дням (месяц — целиком).</li>
         </ul>
         {span?.m1 && (
           <p className="small" style={{ marginBottom: 0 }}>
@@ -86,6 +151,20 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
             {' '}<a href="/manager/reports">Открыть отчёт по ассортименту</a>
           </p>
         )}
+        <form action={rebuildDailySales} className="form-grid" style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--line)' }}>
+          <div className="small muted" style={{ gridColumn: '1 / -1' }}>Пересобрать продажи за период из реализаций, пришедших по обмену (например, после того как 1С догрузила пропущенные дни).</div>
+          <label className="field">С
+            <input type="date" name="from" required max={today} defaultValue={shift(today, -6)} />
+          </label>
+          <label className="field">По
+            <input type="date" name="to" required max={today} defaultValue={today} />
+          </label>
+          <label className="field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" name="drop_reports" />
+            Снять загруженные отчёты за эти дни (вернуть обмену)
+          </label>
+          <div><button className="btn">Пересобрать</button></div>
+        </form>
       </section>
 
       {cps.length > 0 && (

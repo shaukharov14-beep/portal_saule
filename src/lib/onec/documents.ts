@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Tx } from '../db';
 import { savePdf } from '../files';
 import { currency, ExchangeError, guid, isoDate, money, optText, pdfBase64 } from './http';
+import { rebuildExchangeSales } from '../portal/dailysales';
 import { recomputeOrder } from './orders';
 import { contractByGuid, idByGuid } from './resolve';
 
@@ -56,7 +57,8 @@ export async function upsertShipment(tx: Tx, tenantId: string, s: ShipmentIn) {
 
   const orderId = await orderIdByInvoice(tx, tenantId, s.invoice_guid);
   const prev = await tx`
-    select id, order_id from documents where tenant_id = ${tenantId} and kind = 'shipment' and guid_1c = ${s.guid}`;
+    select id, order_id, counterparty_id, doc_date::text as day from documents
+    where tenant_id = ${tenantId} and kind = 'shipment' and guid_1c = ${s.guid}`;
   const prevOrderId = prev.length ? (prev[0].order_id as string | null) : null;
 
   const fileId = s.pdf_base64 ? await savePdf(tx, tenantId, `Накладная ${s.number}.pdf`, s.pdf_base64) : null;
@@ -99,6 +101,11 @@ export async function upsertShipment(tx: Tx, tenantId: string, s: ShipmentIn) {
 
   if (orderId) await recomputeOrder(tx, orderId);
   if (prevOrderId && prevOrderId !== orderId) await recomputeOrder(tx, prevOrderId);
+
+  // Продажи по дням: день реализации (и прежний день, если дата или контрагент поменялись).
+  const days = [{ cp: contract.counterparty_id as string, day: s.date }];
+  if (prev.length && prev[0].counterparty_id) days.push({ cp: prev[0].counterparty_id as string, day: prev[0].day as string });
+  await rebuildExchangeSales(tx, tenantId, days);
 }
 
 // ───────── Оплаты (банк и касса) ─────────

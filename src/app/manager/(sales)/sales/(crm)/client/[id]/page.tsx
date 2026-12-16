@@ -3,7 +3,9 @@ import { notFound } from 'next/navigation';
 import { crmAddActivity, crmSaveAccount, territoryDelete, territorySave } from '@/app/actions/crm';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
+import { PlanBar, PlanPct, fmtTons } from '@/components/Plans';
 import { Delta, Signals } from '@/components/Sales';
+import { kpiOf, monthElapsed, planRows, ratio, sellinPlanOf } from '@/lib/portal/plans';
 import { Empty, Flash, OrderBadge } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -39,6 +41,9 @@ export default async function SalesClientCard({ params, searchParams }: {
   const maxAkb = Math.max(...history.map((h) => Math.max(h.akb ?? 0, h.okb ?? 0)), 0);
   const today = todayKz();
   const back = `/manager/sales/client/${id}?m=${month.slice(0, 7)}`;
+  const plan = r.is_client ? (await planRows(sql, user.tenant_id, month, id)).rows[0] ?? null : null;
+  const expected = monthElapsed(month);
+  const soPct = plan?.sellout_plan != null ? ratio(toCents(plan.sellout_fact), toCents(plan.sellout_plan)) : null;
 
   return (
     <div className="stack">
@@ -72,6 +77,39 @@ export default async function SalesClientCard({ params, searchParams }: {
           <div className="hint">просрочено: {fmtMoneyRound(r.overdue, r.currency)}</div>
         </div>
       </div>}
+      {plan && (
+        <section className="card">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2 style={{ margin: 0 }}>План и KPI за {monthLabel(month)}</h2>
+            <Link href={`/manager/sales/plans?m=${month.slice(0, 7)}`} className="small">Изменить план →</Link>
+          </div>
+          <div className="tiles" style={{ marginTop: 12 }}>
+            <div className="tile">
+              <div className="label">Sell-in, т</div>
+              <div className="value">{fmtTons(plan.sellin_fact)} <span className="small muted">из {fmtTons(sellinPlanOf(plan))}</span></div>
+              <div className="hint"><PlanPct value={ratio(plan.sellin_fact, sellinPlanOf(plan))} expected={expected} /> {plan.sellin_plan === null && plan.sellin_auto !== null ? 'план по правилу «прошлый год +%»' : 'закупка у фабрики'}</div>
+              <PlanBar value={ratio(plan.sellin_fact, sellinPlanOf(plan))} expected={expected} />
+            </div>
+            <div className="tile">
+              <div className="label">АКБ, точек</div>
+              <div className="value">{fmtInt(plan.akb_fact)} <span className="small muted">из {fmtInt(plan.akb_plan)}</span></div>
+              <div className="hint"><PlanPct value={ratio(plan.akb_fact, plan.akb_plan)} expected={expected} /> развитие клиентской базы</div>
+              <PlanBar value={ratio(plan.akb_fact, plan.akb_plan)} expected={expected} />
+            </div>
+            <div className="tile">
+              <div className="label">Sell-out</div>
+              <div className="value">{plan.sellout_fact !== null ? fmtMoneyRound(plan.sellout_fact, plan.currency) : '—'}</div>
+              <div className="hint"><PlanPct value={soPct} expected={expected} /> из {plan.sellout_plan !== null ? fmtMoneyRound(plan.sellout_plan, plan.currency) : '—'}</div>
+              <PlanBar value={soPct} expected={expected} />
+            </div>
+            <div className="tile">
+              <div className="label">Сводный KPI</div>
+              <div className="value"><PlanPct value={kpiOf(plan)} expected={expected} /></div>
+              <div className="hint">среднее выполнение по показателям с планом</div>
+            </div>
+          </div>
+        </section>
+      )}
       {!r.is_client && (
         <div className="alert info">
           Кандидат: оценка и анкета — во вкладке «Оценка и анкета». Клиентом он станет, когда фабрика подпишет договор

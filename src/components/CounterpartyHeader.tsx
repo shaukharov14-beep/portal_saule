@@ -37,7 +37,7 @@ export async function CounterpartyHeader({ sql, tenantId, info, aside }: {
   return (
     <div className="stack" style={{ gap: 12 }}>
       <div className="row">
-        <Link href={info.is_client ? '/manager/sales' : '/manager/sales?view=board'} className="small">← Продажи</Link>
+        <Link href={info.is_client ? '/manager/sales' : '/manager/sales?view=board'} className="small">← CRM</Link>
       </div>
       <div className="page-head">
         <div>

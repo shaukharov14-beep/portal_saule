@@ -15,7 +15,7 @@ export default async function ScoringSettings({ searchParams }: { searchParams: 
 
   return (
     <div className="stack">
-      <div className="row"><Link href="/manager/sales/candidates" className="small">← Подбор дистрибьюторов</Link></div>
+      <div className="row"><Link href="/manager/sales" className="small">← Воронка</Link></div>
       <div className="page-head">
         <div>
           <h1>Веса и шкала оценки</h1>

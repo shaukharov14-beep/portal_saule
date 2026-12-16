@@ -8,6 +8,7 @@ import { ACTIVITY_KINDS, ALL_STAGES, isCandidateStage, parseMonth, STAGE_LABEL, 
 import { PortalError } from '@/lib/portal/orders';
 import { parseBusiness } from '@/lib/portal/profile';
 import { toCents } from '@/lib/money';
+import { copyPlans, savePlans } from '@/lib/portal/plans';
 
 const UUID = /^[0-9a-f-]{36}$/i;
 const cardPath = (id: string) => `/manager/sales/client/${id}`;
@@ -176,6 +177,11 @@ export async function crmCreateCandidate(form: FormData) {
   const city = text(form, 'territory', 200);
   if (!name) redirect(backWith(back, 'err', 'Укажите название дистрибьютора'));
   if (!city) redirect(backWith(back, 'err', 'Укажите город'));
+  let business;
+  try { business = parseBusiness(form); } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
   const [dup] = await sql`
     select cp.id from counterparties cp left join crm_accounts a on a.counterparty_id = cp.id
     where cp.tenant_id = ${u.tenant_id} and not cp.deleted and lower(cp.name) = lower(${name}) and lower(coalesce(a.territory, '')) = lower(${city})`;
@@ -187,8 +193,15 @@ export async function crmCreateCandidate(form: FormData) {
     values (${cp.id}, ${u.tenant_id}, 'lead', ${city}, ${u.user_id}, ${text(form, 'contacts', 1000)}, ${text(form, 'notes', 3000)}, ${u.user_id})`;
   await sql`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
             values (${u.tenant_id}, ${cp.id}, 'stage', 'Кандидат добавлен', ${u.user_id})`;
+  // Анкета, заполненная при создании, сразу даёт балл оценки — отдельной загрузки рейтинга нет.
+  const filled = Object.keys(business).length > 0;
+  if (filled) {
+    await sql`
+      insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
+      values (${cp.id}, ${u.tenant_id}, ${sql.json(business)}, ${u.user_id})`;
+  }
   revalidatePath('/manager', 'layout');
-  redirect(backWith(`/manager/sales/client/${cp.id}/profile`, 'ok', 'Кандидат добавлен — заполните анкету'));
+  redirect(backWith(`/manager/sales/client/${cp.id}/profile`, 'ok', filled ? 'Кандидат добавлен — балл посчитан по анкете' : 'Кандидат добавлен — заполните анкету, балл посчитается сам'));
 }
 
 /** Анкета оценки (параметры 1–9), контакты и заметки (10–11). Менеджер правит у кандидата и у клиента. */
@@ -230,4 +243,27 @@ export async function onecRetryCounterparty(form: FormData) {
   await sql`update counterparties set onec_error = null, updated_at = now() where id = ${id} and guid_1c is null`;
   revalidatePath('/manager', 'layout');
   redirect(backWith(back, 'ok', '1С заберёт контрагента при следующем обмене (до 2 минут)'));
+}
+
+/** CRM → План и KPI: планы sell-in, АКБ и sell-out на месяц по всем клиентам формы. */
+export async function crmPlansSave(form: FormData) {
+  const u = await requireManager();
+  const month = parseMonth(String(form.get('month') ?? '').slice(0, 7));
+  const back = `/manager/sales/plans${month ? `?m=${month.slice(0, 7)}` : ''}`;
+  let msg: string;
+  try {
+    if (form.get('copy') === '1') {
+      if (!month) throw new PortalError('Выберите месяц');
+      const n = await copyPlans(db(), u, month);
+      msg = n ? `Скопированы планы прошлого месяца: ${n}` : 'Копировать нечего: в прошлом месяце планов нет или они уже заведены';
+    } else {
+      const n = await savePlans(db(), u, form);
+      msg = `Планы сохранены (${n})`;
+    }
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(back, 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/manager/sales', 'layout');
+  redirect(backWith(back, 'ok', msg));
 }

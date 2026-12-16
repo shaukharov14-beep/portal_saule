@@ -33,7 +33,10 @@ export default async function ManagerOrders({ searchParams }: { searchParams: Pr
   return (
     <div className="stack">
       <div className="page-head">
-        <h1>Заказы</h1>
+        <div>
+          <h1>OMS — управление заказами</h1>
+          <p className="muted" style={{ margin: 0 }}>Дистрибьютор сам собирает заказ в кабинете, портал проверяет коммерческие правила: цены и скидки по договору, кредитный лимит, просрочку, готовность к отгрузке. Менеджер подтверждает и решает исключения.</p>
+        </div>
         <form className="row" method="get">
           <input type="hidden" name="f" value={key} />
           <input name="q" defaultValue={q} placeholder="Номер, контрагент, счёт" />

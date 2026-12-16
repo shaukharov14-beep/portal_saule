@@ -277,7 +277,7 @@ const nextMonth = (y: number, m: number) => (m === 12 ? iso(y + 1, 1) : iso(y, m
  * Продажи по контрагенту и месяцу: реализации 1С в тенге с подстановкой загруженной истории.
  * rev — без НДС (для маржи и рентабельности), rev_vat — с НДС (выручка на дашборде).
  */
-async function salesByMonth(sql: Sql, tenantId: string, from: string, to: string, vat: boolean) {
+export async function salesByMonth(sql: Sql, tenantId: string, from: string, to: string, vat: boolean) {
   return sql`
     with lines as (
       select d.counterparty_id as cp, date_trunc('month', d.doc_date)::date as m,

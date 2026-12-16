@@ -5,9 +5,9 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { backWith, safeBack } from '@/lib/portal/context';
 import { PortalError } from '@/lib/portal/orders';
-import { importCandidates, mergeCandidate, resetWeights, saveWeights } from '@/lib/portal/scoring';
+import { mergeCandidate, resetWeights, saveWeights } from '@/lib/portal/scoring';
 
-const LIST = '/manager/sales/candidates';
+const LIST = '/manager/sales';
 
 async function run(back: string, fn: () => Promise<string | { ok: string; to: string }>) {
   let res: string | { ok: string; to: string };
@@ -48,20 +48,9 @@ export async function candidateMerge(form: FormData) {
   });
 }
 
-export async function candidatesImport(form: FormData) {
-  const u = await requireManager();
-  await run(LIST, async () => {
-    const r = await importCandidates(db(), u, form);
-    let msg = `Загружено: новых кандидатов ${r.created}, обновлено ${r.updated}.`;
-    if (r.linked.length) msg += ` Уже клиенты — оценка внесена в их карточки (${r.linked.length}): ${r.linked.slice(0, 10).join('; ')}${r.linked.length > 10 ? '…' : ''}.`;
-    if (r.skipped.length) msg += ` Пропущено ${r.skipped.length}: ${r.skipped.slice(0, 8).join('; ')}`;
-    return msg;
-  });
-}
-
 export async function scoringWeightsSave(form: FormData) {
   const u = await requireManager();
-  await run(`${LIST}/settings`, async () => {
+  await run('/manager/sales/scoring', async () => {
     if (form.get('reset') === '1') { await resetWeights(db(), u); return 'Восстановлены веса из шаблона'; }
     await saveWeights(db(), u, form);
     return 'Веса сохранены — баллы пересчитаны';

@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
     return [
       { source: '/balance', destination: '/finance', permanent: true },
       { source: '/documents', destination: '/finance/documents', permanent: true },
+      // «Рейтинг кандидатов» убран: оценка считается по анкете в карточке, веса — во вкладке CRM.
+      { source: '/manager/sales/candidates/settings', destination: '/manager/sales/scoring', permanent: true },
+      { source: '/manager/sales/candidates', destination: '/manager/sales', permanent: true },
     ];
   },
 };

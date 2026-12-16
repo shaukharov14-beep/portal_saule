@@ -4,7 +4,8 @@ import { candidateDelete, candidateMerge } from '@/app/actions/candidates';
 import { crmSaveProfile } from '@/app/actions/crm';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
-import { BusinessFields, ScoreBreakdown } from '@/components/Scoring';
+import { StageBadge } from '@/components/Sales';
+import { BusinessFields, CategoryBadge, ScoreBreakdown } from '@/components/Scoring';
 import { Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
@@ -53,12 +54,28 @@ export default async function CardProfile({ params, searchParams }: {
       <section className="card">
         <h2>Оценка дистрибьютора</h2>
         <ScoreBreakdown score={me?.score ?? null} weights={weights} rank={me?.rank} rankOf={sameCity.length} />
-        {me && sameCity.length > 1 && (
-          <p className="small" style={{ marginBottom: 0 }}>
-            <Link href={`/manager/sales/candidates?city=${encodeURIComponent(me.city)}&clients=1`}>Сравнить со всеми в городе {me.city} →</Link>
-          </p>
-        )}
+        <p className="small muted" style={{ marginBottom: 0 }}>Балл считается сам по анкете ниже (параметры 1–9) — после сохранения. Веса и нормативы — <Link href="/manager/sales/scoring">CRM → Шкала оценки</Link>.</p>
       </section>
+
+      {me && sameCity.length > 1 && (
+        <section className="card flush">
+          <h2>Рейтинг в городе {me.city}</h2>
+          <div className="table-wrap"><table className="data">
+            <thead><tr><th className="num">Место</th><th>Дистрибьютор</th><th>Этап</th><th className="num">Балл</th><th>Категория</th></tr></thead>
+            <tbody>
+              {[...sameCity].sort((a, b) => (a.rank ?? 1e9) - (b.rank ?? 1e9) || a.name.localeCompare(b.name, 'ru')).map((r) => (
+                <tr key={r.id} aria-current={r.id === id ? 'true' : undefined} style={r.id === id ? { fontWeight: 600 } : undefined}>
+                  <td className="num">{r.rank ?? '—'}</td>
+                  <td>{r.id === id ? r.name : <Link href={`/manager/sales/client/${r.id}/profile`}>{r.name}</Link>}</td>
+                  <td><StageBadge stage={r.stage} /></td>
+                  <td className="num">{r.score ? r.score.total.toLocaleString('ru-RU', { minimumFractionDigits: 1 }) : '—'}</td>
+                  <td>{r.score ? <CategoryBadge cat={r.score.category} /> : <span className="small muted">анкета не заполнена</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </section>
+      )}
 
       <form action={crmSaveProfile} className="stack">
         <input type="hidden" name="counterparty_id" value={id} />
@@ -116,7 +133,7 @@ export default async function CardProfile({ params, searchParams }: {
       {isCandidate && (
         <form action={candidateDelete}>
           <input type="hidden" name="id" value={id} />
-          <ConfirmButton className="btn small" tone="danger" title="Удалить кандидата?" message={`«${info.name}» пропадёт из воронки и рейтинга. Если просто не договорились — лучше этап «Отказ».`} confirmLabel="Удалить">Удалить кандидата</ConfirmButton>
+          <ConfirmButton className="btn small" tone="danger" title="Удалить кандидата?" message={`«${info.name}» пропадёт из воронки. Если просто не договорились — лучше этап «Отказ».`} confirmLabel="Удалить">Удалить кандидата</ConfirmButton>
         </form>
       )}
     </div>

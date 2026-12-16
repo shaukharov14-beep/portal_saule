@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { SalesBoard, type BoardCard } from '@/components/SalesBoard';
 import { Delta, MonthPicker, Signals, StageBadge } from '@/components/Sales';
-import { Empty } from '@/components/ui';
+import { Empty, Flash } from '@/components/ui';
 import { CategoryBadge } from '@/components/Scoring';
 import { getWeights, scoreOf, type Biz } from '@/lib/portal/scoring';
 import { requireManager } from '@/lib/auth';
@@ -96,7 +96,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1>Воронка</h1>
+          <h1>CRM — воронка</h1>
           <p className="muted" style={{ margin: 0 }}>От кандидата до клиента: кандидатов {candidates.filter((r) => r.stage !== 'declined').length}, клиентов {all.length}. Показатели территорий клиентов за {monthLabel(month)}: АКБ, покрытие, средняя продажа в точку; следующий шаг по каждому.</p>
         </div>
         <div className="row">
@@ -104,6 +104,8 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
           <Link href="/manager/sales/new" className="btn primary">Добавить кандидата</Link>
         </div>
       </div>
+
+      <Flash ok={sp.ok} error={sp.err} />
 
       <div className="tiles">
         <div className="tile">
@@ -157,7 +159,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
       </div>
 
       {funnel.length === 0 ? (
-        <div className="card"><Empty>В воронке пока никого. Добавьте кандидата или загрузите таблицу оценки во вкладке «Рейтинг кандидатов».</Empty></div>
+        <div className="card"><Empty>В воронке пока никого. Добавьте кандидата — после заполнения анкеты балл оценки посчитается сам.</Empty></div>
       ) : view === 'board' ? (
         <SalesBoard
           cards={cards}

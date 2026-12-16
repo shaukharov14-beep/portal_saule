@@ -2,7 +2,7 @@
 // анкета из 11 параметров → балл 0–100 по 7 критериям с весами → категория A/B/C/D → ранг в городе.
 // Одна и та же функция считает и кандидатов, и действующих клиентов (по анкете «О бизнесе»).
 import type { Sql } from '../db';
-import { normName, readTable, TableError, type Cell } from '../tabular';
+import { normName } from '../tabular';
 import { PortalError } from './orders';
 import { BUSINESS_FIELDS } from './profile';
 
@@ -190,69 +190,7 @@ export async function ratedList(sql: Sql, tenantId: string, w: Weights, withClie
   return rows;
 }
 
-// ───────── Загрузка Excel по шаблону «Оценка дистрибьюторов» ─────────
-
-const HEADERS: Record<string, (h: string) => boolean> = {
-  city: (h) => h === 'город',
-  name: (h) => h.includes('название дистрибьютора') || h === 'дистрибьютор',
-  portfolio: (h) => h.startsWith('1. товары') || h.includes('товары в портфеле'),
-  teams: (h) => h.includes('кол-во команд') || h.startsWith('2. кол'),
-  reps_ka: (h) => h.startsWith('4.1'),
-  reps_bc: (h) => h.startsWith('4.2'),
-  reps_osdo: (h) => h.startsWith('4.3'),
-  reps_near: (h) => h.startsWith('4.4'),
-  reps_far: (h) => h.startsWith('4.5'),
-  branches: (h) => h.startsWith('5. филиалы') || h.startsWith('5.'),
-  ka: (h) => h.startsWith('6.'),
-  trucks_city: (h) => h.startsWith('7.1'),
-  trucks_near: (h) => h.startsWith('7.2'),
-  trucks_far: (h) => h.startsWith('7.3'),
-  delivery: (h) => h.startsWith('8.'),
-  wh_frozen_m2: (h) => h.startsWith('9.1'),
-  warehouse_cold_m2: (h) => h.startsWith('9.2'),
-  warehouse_dry_m2: (h) => h.startsWith('9.3'),
-  contacts: (h) => h.startsWith('10.'),
-  comment: (h) => h.startsWith('11.'),
-};
-
-const str = (c: Cell | undefined) => (c === null || c === undefined ? '' : String(c).trim());
-function int(c: Cell | undefined): number | null {
-  const s = str(c).replace(/\s/g, '').replace(',', '.');
-  if (!s) return null;
-  const v = Number(s);
-  return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
-}
-
-/** «Да (полноценный филиал) в Таразе» → вид + где. Текст, которого нет в списке, сохраняется в «где». */
-function parseBranches(s: string): { kind: string | null; where: string } {
-  const lower = s.toLowerCase();
-  const known: [string, string][] = [
-    ['да (полноценный филиал)', 'full'], ['да (опер. склад / кросс-докинг)', 'ops'],
-    ['нет (только выездные маршруты)', 'routes'], ['нет (только город)', 'city'],
-  ];
-  for (const [label, kind] of known) if (lower.startsWith(label)) return { kind, where: s.slice(label.length).trim() };
-  if (!s) return { kind: null, where: '' };
-  if (lower.startsWith('да')) return { kind: lower.includes('склад') ? 'ops' : 'full', where: s };
-  if (lower.includes('выезд') || lower.includes('маршрут')) return { kind: 'routes', where: s };
-  return { kind: 'city', where: s };
-}
-
-/** «Как и с кем работают с KA» (свободный текст) → вариант анкеты. */
-function parseKa(s: string): string | null {
-  const l = s.toLowerCase();
-  if (!l) return null;
-  if (/выделен|отдел|кам\b|kam/.test(l)) return 'kam';
-  if (/^не работа|не работают|нет$/.test(l)) return 'none';
-  if (/всеми|свеми|все /.test(l)) return 'all';
-  return 'partial';
-}
-
-const DELIVERY_BY_LABEL: Record<string, string> = {
-  'день в день': 'same_day', 'на следующий день': 'next_day', 'через день': 'every_other',
-  '2 раза в неделю': 'twice_week', 'по графику (1 раз в неделю)': 'weekly', 'по графику': 'weekly',
-};
-
-export type CandidateImport = { created: number; updated: number; linked: string[]; skipped: string[] };
+// ───────── Объединение кандидата с клиентом ─────────
 
 const LEGAL_FORM = /^(тоо|ип|ао|ооо|чп|кх|пк|too|llp|ip)\s+|\s+(тоо|ип|ао|ооо|llp)$/;
 
@@ -261,30 +199,6 @@ export function coreName(s: string): string {
   let n = normName(s).replace(/[.,()\-–—_/]/g, ' ').replace(/\s+/g, ' ').trim();
   for (let i = 0; i < 3; i++) n = n.replace(LEGAL_FORM, '').trim();
   return n;
-}
-
-type Known = { id: string; name: string; is_client: boolean; territory: string | null };
-
-/** Все контрагенты арендатора по «ядру» названия, включая псевдонимы из отчёта 1С. */
-async function knownByCore(sql: Sql, tenantId: string) {
-  const rows = await sql<(Known & { alias: string | null })[]>`
-    select cp.id, cp.name, cp.client_since is not null as is_client, a.territory, null::text as alias
-    from counterparties cp left join crm_accounts a on a.counterparty_id = cp.id
-    where cp.tenant_id = ${tenantId} and not cp.deleted
-    union all
-    select cp.id, cp.name, cp.client_since is not null, a.territory, al.name
-    from counterparty_aliases al join counterparties cp on cp.id = al.counterparty_id and not cp.deleted
-    left join crm_accounts a on a.counterparty_id = cp.id
-    where al.tenant_id = ${tenantId}`;
-  const map = new Map<string, Known[]>();
-  for (const r of rows) {
-    const k = coreName(r.alias ?? r.name);
-    if (!k) continue;
-    const list = map.get(k) ?? [];
-    if (!list.some((x) => x.id === r.id)) list.push({ id: r.id, name: r.name, is_client: r.is_client, territory: r.territory });
-    map.set(k, list);
-  }
-  return map;
 }
 
 /** Кандидат оказался действующим клиентом: журнал, контакты, заметки, анкета (если у клиента пусто), файлы, доступ
@@ -334,114 +248,4 @@ export async function mergeCandidate(sql: Sql, tenantId: string, userId: string,
              values (${tenantId}, ${clientId}, 'stage', ${`Объединён с кандидатом «${cand.name}»: оценка и журнал перенесены`}, ${userId})`;
     return { candidate: cand.name as string, client: client.name as string };
   });
-}
-
-/** Лист «Оценка дистрибьюторов»: строка заголовков с колонками «Город» и «Название дистрибьютора», ниже — кандидаты.
- *  Каждый кандидат — контрагент портала (без кода 1С) на этапе «Новый кандидат», город — его территория.
- *  Пустые строки-заготовки (без названия) пропускаются. Совпадение «город + название» — обновление анкеты. */
-export async function importCandidates(sql: Sql, user: Actor, form: FormData): Promise<CandidateImport> {
-  const file = form.get('file');
-  if (!(file instanceof File) || file.size === 0) throw new PortalError('Выберите файл');
-  let grid;
-  try { grid = await readTable(file); } catch (e) {
-    if (e instanceof TableError) throw new PortalError(e.message);
-    throw e;
-  }
-  const head = (() => {
-    for (let r = 0; r < Math.min(grid.length, 15); r++) {
-      const idx: Record<string, number> = {};
-      (grid[r] ?? []).forEach((c, i) => {
-        if (c === null) return;
-        const h = normName(String(c));
-        for (const k of Object.keys(HEADERS)) if (idx[k] === undefined && HEADERS[k](h)) { idx[k] = i; break; }
-      });
-      if (idx.city !== undefined && idx.name !== undefined) return { row: r, idx };
-    }
-    return null;
-  })();
-  if (!head) throw new PortalError('Не нашли строку заголовков с колонками «Город» и «Название дистрибьютора» — загрузите лист по шаблону «Оценка дистрибьюторов»');
-  const at = (row: Cell[], k: string) => (head.idx[k] === undefined ? undefined : row[head.idx[k]]);
-
-  const res: CandidateImport = { created: 0, updated: 0, linked: [], skipped: [] };
-  const known = await knownByCore(sql, user.tenant_id);
-  for (let r = head.row + 1; r < grid.length; r++) {
-    const row = grid[r] ?? [];
-    const city = str(at(row, 'city'));
-    const name = str(at(row, 'name'));
-    if (!name) continue;
-    if (!city) { res.skipped.push(`строка ${r + 1}: нет города`); continue; }
-
-    const b: Record<string, string | number> = {};
-    const setInt = (k: string) => { const v = int(at(row, k)); if (v !== null) b[k] = v; };
-    const setText = (k: string, v: string, max = 2000) => { if (v) b[k] = v.slice(0, max); };
-    setText('portfolio', str(at(row, 'portfolio')));
-    for (const k of ['teams', ...REP_KEYS, ...TRUCK_KEYS, ...WH_KEYS]) setInt(k);
-    const br = parseBranches(str(at(row, 'branches')));
-    if (br.kind) b.branches_kind = br.kind;
-    setText('branches', br.where);
-    const kaText = str(at(row, 'ka'));
-    const ka = parseKa(kaText);
-    if (ka) b.ka_work = ka;
-    setText('ka_details', kaText, 300);
-    const delText = str(at(row, 'delivery'));
-    const del = DELIVERY_BY_LABEL[delText.toLowerCase()];
-    if (del) b.delivery_mode = del;
-    let comment = str(at(row, 'comment'));
-    if (delText && !del) comment = [comment, `Доставка: ${delText}`].filter(Boolean).join('\n');
-    const contacts = str(at(row, 'contacts')).slice(0, 1000) || null;
-
-    const notes = comment.slice(0, 3000) || null;
-    const same = known.get(coreName(name)) ?? [];
-    const inCity = (k: Known) => normName(k.territory ?? '') === normName(city);
-    const clients = same.filter((k) => k.is_client);
-    if (clients.length) {
-      // Действующий клиент — не кандидат: оценка ложится в его карточку, дубль-кандидат (если загружали раньше) объединяется.
-      const client = clients.length === 1 ? clients[0] : clients.find(inCity);
-      if (!client) { res.skipped.push(`${name} (${city}): несколько клиентов с таким названием — внесите оценку в карточке нужного`); continue; }
-      for (const dup of same.filter((k) => !k.is_client)) await mergeCandidate(sql, user.tenant_id, user.user_id, dup.id, client.id);
-      await sql`
-        insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
-        values (${client.id}, ${user.tenant_id}, 'active', ${city.slice(0, 200)}, ${contacts}, ${notes}, ${user.user_id})
-        on conflict (counterparty_id) do update set
-          territory = coalesce(crm_accounts.territory, excluded.territory),
-          contacts = coalesce(crm_accounts.contacts, excluded.contacts),
-          notes = coalesce(crm_accounts.notes, excluded.notes),
-          updated_by = excluded.updated_by, updated_at = now()`;
-      // Анкету, которую клиент или менеджер уже заполнили на портале, файл не перезаписывает.
-      await sql`
-        insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
-        values (${client.id}, ${user.tenant_id}, ${sql.json(b)}, ${user.user_id})
-        on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()
-          where counterparty_profiles.business = '{}'::jsonb`;
-      res.linked.push(client.name === name ? client.name : `${name} → ${client.name}`);
-      continue;
-    }
-    const old = same.find(inCity);
-    let id: string;
-    if (old) {
-      id = old.id;
-      await sql`
-        update crm_accounts set contacts = coalesce(${contacts}, contacts), notes = coalesce(${notes}, notes),
-          updated_by = ${user.user_id}, updated_at = now()
-        where counterparty_id = ${id}`;
-      res.updated++;
-    } else {
-      const [cp] = await sql`
-        insert into counterparties (tenant_id, name, source, client_since) values (${user.tenant_id}, ${name.slice(0, 200)}, 'portal', null) returning id`;
-      id = cp.id;
-      known.set(coreName(name), [...same, { id, name, is_client: false, territory: city }]);
-      await sql`
-        insert into crm_accounts (counterparty_id, tenant_id, stage, territory, contacts, notes, updated_by)
-        values (${id}, ${user.tenant_id}, 'lead', ${city.slice(0, 200)}, ${contacts}, ${notes}, ${user.user_id})`;
-      await sql`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
-                values (${user.tenant_id}, ${id}, 'stage', 'Кандидат загружен из таблицы оценки', ${user.user_id})`;
-      res.created++;
-    }
-    await sql`
-      insert into counterparty_profiles (counterparty_id, tenant_id, business, updated_by)
-      values (${id}, ${user.tenant_id}, ${sql.json(b)}, ${user.user_id})
-      on conflict (counterparty_id) do update set business = excluded.business, updated_by = excluded.updated_by, updated_at = now()`;
-  }
-  if (!res.created && !res.updated && !res.linked.length && !res.skipped.length) throw new PortalError('В файле нет строк с названием дистрибьютора');
-  return res;
 }

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { requireManager } from '@/lib/auth';
 import { db, type Sql } from '@/lib/db';
 import { backWith } from '@/lib/portal/context';
-import { ACTIVITY_KINDS, ALL_STAGES, isCandidateStage, parseMonth, STAGE_LABEL, type Stage } from '@/lib/portal/crm';
+import { ACTIVITY_KINDS, ALL_STAGES, deleteCounterparty, isCandidateStage, restoreCounterparty, parseMonth, STAGE_LABEL, type Stage } from '@/lib/portal/crm';
 import { PortalError } from '@/lib/portal/orders';
 import { parseBusiness } from '@/lib/portal/profile';
 import { toCents } from '@/lib/money';
@@ -266,4 +266,36 @@ export async function crmPlansSave(form: FormData) {
   }
   revalidatePath('/manager/sales', 'layout');
   redirect(backWith(back, 'ok', msg));
+}
+
+/** Удалить контрагента (клиента или кандидата) — мягко, с возможностью восстановить. */
+export async function counterpartyDelete(form: FormData) {
+  const u = await requireManager();
+  const id = String(form.get('id') ?? '');
+  if (!UUID.test(id)) redirect('/manager/sales');
+  let name: string;
+  try {
+    name = await deleteCounterparty(db(), u.tenant_id, u.user_id, id);
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith(`${cardPath(id)}/documents`, 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/manager', 'layout');
+  redirect(backWith('/manager/clients?deleted=1', 'ok', `«${name}» удалён. Вернуть — в списке «Удалённые» ниже.`));
+}
+
+/** Восстановить удалённого контрагента. */
+export async function counterpartyRestore(form: FormData) {
+  const u = await requireManager();
+  const id = String(form.get('id') ?? '');
+  if (!UUID.test(id)) redirect('/manager/clients');
+  let name: string;
+  try {
+    name = await restoreCounterparty(db(), u.tenant_id, u.user_id, id);
+  } catch (e) {
+    if (e instanceof PortalError) redirect(backWith('/manager/clients?deleted=1', 'err', e.message));
+    throw e;
+  }
+  revalidatePath('/manager', 'layout');
+  redirect(backWith(`${cardPath(id)}/documents`, 'ok', `«${name}» восстановлен`));
 }

@@ -1,6 +1,7 @@
 // CRM блока «Продажи»: этапы, показатели территории (АКБ, ОКБ, средняя продажа в точку), сигналы «что сделать».
 import type { Sql } from '../db';
 import { toCents, todayKz } from '../money';
+import { PortalError } from './orders';
 
 // Воронка: кандидат (до подписания договора на портале) → клиент. «Отказ» — архив кандидатов, на доске не показывается.
 export const CANDIDATE_STAGES = ['lead', 'talks', 'monitoring'] as const;
@@ -287,5 +288,74 @@ export async function territoryHistory(sql: Sql, tenantId: string, counterpartyI
       comment: (s?.comment ?? null) as string | null,
       shipped: shipBy.get(m.slice(0, 7)) ?? null,
     };
+  });
+}
+
+// ───────── Удаление контрагента (клиента или кандидата) ─────────
+
+/** Префиксы кодов, которые завёл портал, а не 1С. */
+const PORTAL_GUID = /^(report|manual|portal|price):/;
+
+export type DeleteCheck = {
+  /** Причины, по которым удалить нельзя (пусто — можно). */
+  blockers: string[];
+  /** Предупреждения для окна подтверждения. */
+  warnings: string[];
+};
+
+/** Что мешает удалить контрагента и о чём предупредить. */
+export async function deleteCheck(sql: Sql, tenantId: string, id: string): Promise<DeleteCheck | null> {
+  const [cp] = await sql`
+    select cp.name, cp.guid_1c, cp.sales_excluded,
+      (select count(*) from orders o where o.counterparty_id = cp.id
+         and o.status in ('submitted', 'needs_approval', 'confirmed', 'invoiced', 'shipped'))::int as open_orders,
+      exists (select 1 from sales_lines s where s.counterparty_id = cp.id) as has_sales,
+      exists (select 1 from balances b join contracts c on c.id = b.contract_id
+              where c.counterparty_id = cp.id and (b.debt > 0 or b.advance > 0)) as has_balance,
+      (select count(*) from profiles p where p.counterparty_id = cp.id and p.active)::int as users
+    from counterparties cp where cp.id = ${id} and cp.tenant_id = ${tenantId} and not cp.deleted`;
+  if (!cp) return null;
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  if (cp.open_orders > 0) blockers.push(`заказы в работе (${cp.open_orders}) — сначала отклоните или закройте их`);
+  if (cp.has_balance) blockers.push('ненулевое сальдо по договору (долг или аванс)');
+  if (cp.has_sales && !cp.sales_excluded) {
+    blockers.push(String(cp.guid_1c ?? '').startsWith('report:')
+      ? 'есть история продаж — если это дубль, объедините его с клиентом («Отчёты → Данные и план»), иначе отметьте «Не учитывать»'
+      : 'есть история продаж — отметьте «Не учитывать» в «Отчёты → Данные и план» или объедините дубль');
+  }
+  if (cp.guid_1c && !PORTAL_GUID.test(cp.guid_1c)) {
+    warnings.push('Контрагент пришёл из 1С: если 1С пришлёт его снова при обмене, он вернётся. Пометьте его на удаление и в 1С.');
+  }
+  if (cp.users > 0) warnings.push(`Пользователи контрагента (${cp.users}) больше не смогут войти на портал.`);
+  return { blockers, warnings };
+}
+
+/** Мягкое удаление: контрагент пропадает из воронки, справочника и отчётов-списков; данные остаются, можно восстановить. */
+export async function deleteCounterparty(sql: Sql, tenantId: string, userId: string, id: string) {
+  const check = await deleteCheck(sql, tenantId, id);
+  if (!check) throw new PortalError('Контрагент не найден или уже удалён');
+  if (check.blockers.length) throw new PortalError(`Удалить нельзя: ${check.blockers.join('; ')}`);
+  return sql.begin(async (tx) => {
+    const [cp] = await tx`
+      update counterparties set deleted = true, updated_at = now()
+      where id = ${id} and tenant_id = ${tenantId} and not deleted returning name`;
+    if (!cp) throw new PortalError('Контрагент не найден или уже удалён');
+    await tx`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+             values (${tenantId}, ${id}, 'stage', 'Контрагент удалён', ${userId})`;
+    return cp.name as string;
+  });
+}
+
+/** Вернуть удалённого контрагента. */
+export async function restoreCounterparty(sql: Sql, tenantId: string, userId: string, id: string) {
+  return sql.begin(async (tx) => {
+    const [cp] = await tx`
+      update counterparties set deleted = false, updated_at = now()
+      where id = ${id} and tenant_id = ${tenantId} and deleted returning name`;
+    if (!cp) throw new PortalError('Контрагент не найден');
+    await tx`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+             values (${tenantId}, ${id}, 'stage', 'Контрагент восстановлен', ${userId})`;
+    return cp.name as string;
   });
 }

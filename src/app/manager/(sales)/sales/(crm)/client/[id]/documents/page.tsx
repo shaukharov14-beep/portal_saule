@@ -12,7 +12,9 @@ import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/money';
 import { listAgreements } from '@/lib/portal/agreements';
 import { imageDataUri, listDrafts } from '@/lib/portal/contracts';
 import { COMPANY_SECTIONS, listCounterpartyFiles } from '@/lib/portal/profile';
-import { onecRetryCounterparty } from '@/app/actions/crm';
+import { counterpartyDelete, onecRetryCounterparty } from '@/app/actions/crm';
+import { ConfirmButton } from '@/components/ConfirmButton';
+import { deleteCheck } from '@/lib/portal/crm';
 import { createPortalContractAction } from '@/app/actions/manual';
 import { CounterpartyHeader, cardInfo } from '@/components/CounterpartyHeader';
 
@@ -58,6 +60,7 @@ export default async function ClientCard({ params, searchParams }: {
     select pt.id, pt.name, pt.currency from price_types pt
     where pt.tenant_id = ${user.tenant_id} and exists (select 1 from prices p where p.price_type_id = pt.id)
     order by (pt.guid_1c like 'portal:%') desc, pt.name`;
+  const del = await deleteCheck(sql, user.tenant_id, id);
   const signedDate = signed?.factory_signed_at
     ? new Date(signed.factory_signed_at as Date).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }) : '';
 
@@ -218,6 +221,26 @@ export default async function ClientCard({ params, searchParams }: {
         <h2>Соглашения о скидках</h2>
         <AgreementsTable rows={agreements} base="/manager/agreements" />
       </section>
+
+      {del && (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Удалить контрагента</h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Для дублей и ошибочных записей. Контрагент пропадёт из воронки, справочника и списков; договоры, документы и журнал сохраняются —
+            вернуть можно в «Справочники → Контрагенты → Удалённые».
+          </p>
+          {del.blockers.length > 0 ? (
+            <div className="alert warn">Сейчас удалить нельзя: {del.blockers.join('; ')}.</div>
+          ) : (
+            <form action={counterpartyDelete}>
+              <input type="hidden" name="id" value={id} />
+              <ConfirmButton className="btn small" tone="danger" title="Удалить контрагента?"
+                message={[`«${info.name}» пропадёт из воронки и справочника.`, ...del.warnings].join(' ')}
+                confirmLabel="Удалить">Удалить контрагента</ConfirmButton>
+            </form>
+          )}
+        </section>
+      )}
     </div>
   );
 }

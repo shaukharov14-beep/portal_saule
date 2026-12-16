@@ -32,7 +32,9 @@ export async function candidateDelete(form: FormData) {
       update counterparties set deleted = true, updated_at = now()
       where id = ${id} and tenant_id = ${u.tenant_id} and source = 'portal' and guid_1c is null and client_since is null
       returning id`;
-    if (!rows.length) throw new PortalError('Удалить можно только кандидата — клиента переведите на этап «Пауза»');
+    if (!rows.length) throw new PortalError('Удалить можно только кандидата — клиента удаляют на вкладке «Документы и доступ»');
+    await db()`insert into crm_activities (tenant_id, counterparty_id, kind, body, created_by)
+               values (${u.tenant_id}, ${id}, 'stage', 'Контрагент удалён', ${u.user_id})`;
     return { ok: 'Кандидат удалён', to: LIST };
   });
 }

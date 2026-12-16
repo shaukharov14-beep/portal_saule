@@ -86,6 +86,8 @@ p { margin: 0 0 12px; }
 .page { max-width: 1200px; margin: 0 auto; padding: 28px 20px 64px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
 .stack { display: grid; gap: 20px; }
+/* Элементы сетки не растягиваются под широкое содержимое (таблицы, длинные списки) — оно прокручивается внутри */
+.stack > *, .grid-2 > *, .form-grid > *, label.field > * { min-width: 0; }
 .grid-2 { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spacer { flex: 1; }
@@ -151,6 +153,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 input.qty { width: 84px; text-align: right; }
 select.qty-unit { width: auto; padding-left: 6px; padding-right: 22px; }
 textarea { width: 100%; min-height: 70px; resize: vertical; }
+label.field select { max-width: 100%; }
 label.field { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
 .form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
 
@@ -561,6 +564,10 @@ details.act .form-grid { min-width: 260px; }
 .pm-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 0 20px 12px; }
 table.data.pm th.pm-q, table.data.pm td.pm-q { background: #f8f6f1; font-weight: 600; border-left: 1px solid var(--line); white-space: nowrap; }
 table.data.pm th.pm-month, table.data.pm td.pm-month { color: var(--ink-2); }
+/* Таблица «Товары» по месяцам: прокрутка в обе стороны, шапка и название товара закреплены */
+.table-wrap.pm-wrap { overflow: auto; max-height: 75vh; }
+.pm-wrap table.data.pm thead th { position: sticky; top: 0; z-index: 2; }
+.pm-wrap table.data.pm thead th.pm-name { z-index: 3; }
 table.data.pm .pm-name { position: sticky; left: 0; background: var(--surface); z-index: 1; min-width: 200px; }
 table.data.pm th.pm-name { background: #fbfaf7; }
 .pm-toggle { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; vertical-align: -3px; }

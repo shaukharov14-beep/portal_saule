@@ -86,7 +86,7 @@ export function ProductMonthTable({ months, metric, rows, totals, plain = false 
         </div>
         {periods && <span className="small muted">По периодам — {unit}. «+» у квартала раскрывает его месяцы.</span>}
       </div>}
-      <div className="table-wrap"><table className="data dense pm">
+      <div className="table-wrap pm-wrap"><table className="data dense pm">
         <thead><tr>
           <th>#</th><th className="pm-name">Товар</th>
           {!plain && periodHead}

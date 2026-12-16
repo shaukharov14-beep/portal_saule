@@ -1,9 +1,9 @@
 import { notFound } from 'next/navigation';
 import { PrintButton } from '@/components/PrintButton';
-import { requireManager } from '@/lib/auth';
+import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtMoney, fmtQty } from '@/lib/money';
-import { DOC_KINDS, loadShipDocs, parseKinds, type DocKind, type ShipDocs } from '@/lib/portal/shipdocs';
+import { clientDocKinds, DOC_KINDS, loadShipDocs, parseKinds, type DocKind, type ShipDocs } from '@/lib/portal/shipdocs';
 import { amountInWords, currencyWord, CURRENCY_TITLE } from '@/lib/words';
 
 export const metadata = { title: 'Отгрузочные документы — КФ «Сауле»' };
@@ -20,11 +20,16 @@ export default async function ShipDocsPage({ params, searchParams }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const [{ number }, sp] = await Promise.all([params, searchParams]);
-  const user = await requireManager();
+  const user = await requireUser();
   const s = await loadShipDocs(db(), user.tenant_id, decodeURIComponent(number));
   if (!s) notFound();
-  const kinds = parseKinds(sp.d);
-  const back = `/manager/orders/${encodeURIComponent(s.order.number)}`;
+  const isClient = user.role === 'client';
+  // Клиент — только свои заказы и только с подтверждения менеджером.
+  if (isClient && s.order.counterparty_id !== user.counterparty_id) notFound();
+  const allowed = isClient ? clientDocKinds(s) : DOC_KINDS.map((k) => k.key);
+  if (allowed.length === 0) notFound();
+  const kinds = parseKinds(sp.d).filter((k) => allowed.includes(k));
+  const back = `${isClient ? '/orders' : '/manager/orders'}/${encodeURIComponent(s.order.number)}`;
   const render: Record<DocKind, () => React.ReactNode> = {
     invoice: () => <Invoice s={s} />,
     packing: () => <Packing s={s} />,
@@ -39,7 +44,7 @@ export default async function ShipDocsPage({ params, searchParams }: {
         <PrintButton />
         <a className="btn" href={back}>← К заказу {s.order.number}</a>
         <form method="get" className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          {DOC_KINDS.map((k, i) => (
+          {DOC_KINDS.map((k, i) => allowed.includes(k.key) && (
             <label key={k.key} className="row small" style={{ gap: 4 }}>
               <input type="checkbox" name="d" value={k.key} defaultChecked={kinds.includes(k.key)} /> {i + 1}. {k.label}
             </label>

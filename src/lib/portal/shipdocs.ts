@@ -25,6 +25,20 @@ export function parseKinds(v: string | string[] | undefined): DocKind[] {
   return DOC_KINDS.map((d) => d.key).filter((k) => asked.has(k));
 }
 
+/** Клиент видит документы заказа сам, без запроса, с подтверждения менеджером. */
+export const CLIENT_DOC_STATUSES = ['confirmed', 'invoiced', 'shipped', 'closed'];
+
+/**
+ * Какие документы доступны клиенту: инвойс (счёт на оплату), упаковочный лист и спецификация — сразу после
+ * подтверждения; CMR и ТТН — когда менеджер внёс данные рейса или заказ отгружен (без машины они пустые).
+ */
+export function clientDocKinds(s: { order: Record<string, unknown>; d: { vehicle_plate: string; driver: string; cmr_number: string; ttn_number: string } }): DocKind[] {
+  const status = String(s.order.status);
+  if (!CLIENT_DOC_STATUSES.includes(status)) return [];
+  const trip = Boolean(s.d.vehicle_plate || s.d.driver || s.d.cmr_number || s.d.ttn_number) || ['shipped', 'closed'].includes(status);
+  return DOC_KINDS.map((d) => d.key).filter((k) => trip || (k !== 'cmr' && k !== 'ttn'));
+}
+
 // ---------- Реквизиты фабрики для документов ----------
 
 /** Значения из присланных шаблонов — пока в настройках пусто. */

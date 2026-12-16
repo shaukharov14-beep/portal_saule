@@ -6,6 +6,7 @@ import { OrderView } from '@/components/OrderView';
 import { Flash } from '@/components/ui';
 import { clientContext } from '@/lib/portal/context';
 import { loadOrder } from '@/lib/portal/queries';
+import { clientDocKinds, DOC_KINDS, loadShipDocs } from '@/lib/portal/shipdocs';
 
 export default async function ClientOrderPage({ params, searchParams }: {
   params: Promise<{ number: string }>;
@@ -19,6 +20,9 @@ export default async function ClientOrderPage({ params, searchParams }: {
   const canCancel = ['submitted', 'needs_approval'].includes(o.status);
   const canReceive = ['shipped', 'closed'].includes(o.status) && !['received', 'resolved'].includes(o.receipt_status ?? '');
   const closedOut = ['rejected', 'cancelled'].includes(o.status);
+  const ship = await loadShipDocs(sql, user.tenant_id, o.number);
+  const docKinds = ship ? clientDocKinds(ship) : [];
+  const docHref = `/shipdocs/${encodeURIComponent(o.number)}`;
 
   return (
     <div className="stack">
@@ -34,6 +38,22 @@ export default async function ClientOrderPage({ params, searchParams }: {
           </ConfirmButton>
         </form>
       )}>
+        {docKinds.length > 0 && (
+          <section className="card stack" style={{ gap: 12 }}>
+            <h2 style={{ margin: 0 }}>Сопроводительные документы</h2>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <a className="btn primary" href={`${docHref}?d=${docKinds.join(',')}`} target="_blank" rel="noopener">Весь комплект</a>
+              {DOC_KINDS.filter((k) => docKinds.includes(k.key)).map((k) => (
+                <a key={k.key} className="btn" href={`${docHref}?d=${k.key}`} target="_blank" rel="noopener">{k.label}</a>
+              ))}
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>
+              Документы открываются в новой вкладке, «Печать / PDF» сохраняет их файлом.
+              {!docKinds.includes('cmr') && ' CMR и ТТН появятся, когда менеджер внесёт данные машины.'}
+              {' '}Счета и накладные из 1С — в блоке «Документы» ниже.
+            </p>
+          </section>
+        )}
         {canReceive && (
           <section className="card stack" style={{ gap: 12 }}>
             <h2 style={{ margin: 0 }}>Приёмка товара</h2>

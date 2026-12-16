@@ -6,7 +6,7 @@ import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtInt, fmtMoneyRound, toCents } from '@/lib/money';
-import { addMonths, currentMonth, monthLabel, parseMonth } from '@/lib/portal/crm';
+import { addMonths, currentMonth, isIdleStage, monthLabel, parseMonth } from '@/lib/portal/crm';
 import { kpiOf, monthElapsed, planRows, ratio, sellinPlanOf, type PlanRow } from '@/lib/portal/plans';
 
 /** CRM → План и KPI: дистрибьютору на месяц ставится план закупки у фабрики (sell-in), развития клиентской базы (АКБ) и вторичных продаж (sell-out). */
@@ -15,7 +15,7 @@ export default async function CrmPlans({ searchParams }: { searchParams: Promise
   const user = await requireManager();
   const month = parseMonth(sp.m) ?? currentMonth();
   const { rows: all, growthPct } = await planRows(db(), user.tenant_id, month);
-  const rows = [...all].sort((a, b) => Number(a.stage === 'pause') - Number(b.stage === 'pause') || a.name.localeCompare(b.name, 'ru'));
+  const rows = [...all].sort((a, b) => Number(isIdleStage(a.stage)) - Number(isIdleStage(b.stage)) || a.name.localeCompare(b.name, 'ru'));
   const expected = monthElapsed(month);
 
   const siPlan = rows.reduce((s, r) => s + (sellinPlanOf(r) ?? 0), 0);

@@ -8,7 +8,7 @@ import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtDate, fmtInt, fmtMoneyRound, toCents, todayKz } from '@/lib/money';
 import {
-  addMonths, ALL_STAGES, defaultMonth, deltaPct, isCandidateStage, monthLabel, needsAttention, parseMonth, salesRows, STAGE_HINT, STAGE_LABEL, STAGES,
+  addMonths, ALL_STAGES, defaultMonth, deltaPct, isCandidateStage, isIdleStage, isInactiveStage, monthLabel, needsAttention, parseMonth, salesRows, STAGE_HINT, STAGE_LABEL, STAGES,
   type SalesRow,
 } from '@/lib/portal/crm';
 
@@ -42,6 +42,9 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
   const stage = sp.stage && (ALL_STAGES as readonly string[]).includes(sp.stage) ? sp.stage : '';
   const q = (sp.q ?? '').trim().toLowerCase();
   const attn = sp.attn === '1';
+  // Список по умолчанию сгруппирован: активные и неактивные (этап «Не работаем»).
+  const grouped = sp.group !== 'off';
+  const fold = new Set<string>((sp.fold ?? '').split(',').filter((f) => f === 'active' || f === 'inactive'));
 
   const funnel = await salesRows(sql, user.tenant_id, month);
   const weights = await getWeights(sql, user.tenant_id);
@@ -70,9 +73,16 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
   const today = todayKz();
   const actionsDue = funnel.filter((r) => r.stage !== 'declined' && r.next_action_date && r.next_action_date <= today).length;
   const attention = funnel.filter((r) => r.stage !== 'declined' && needsAttention(r)).length;
-  const noData = all.filter((r) => r.akb === null && r.stage !== 'pause').length;
+  const noData = all.filter((r) => r.akb === null && !isIdleStage(r.stage)).length;
 
-  const params = { m: month.slice(0, 7), view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined };
+  const params = { m: month.slice(0, 7), view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined, group: grouped ? undefined : 'off', fold: [...fold].join(',') || undefined };
+  const toggleFold = (g: string) => { const f = new Set(fold); if (f.has(g)) f.delete(g); else f.add(g); return [...f].join(',') || undefined; };
+  const groups = grouped
+    ? [
+        { key: 'active', label: 'Активные', rows: rows.filter((r) => !isInactiveStage(r.stage)) },
+        { key: 'inactive', label: 'Неактивные — не работаем', rows: rows.filter((r) => isInactiveStage(r.stage)) },
+      ].filter((g) => g.rows.length)
+    : [{ key: '', label: '', rows }];
   const href = (patch: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...params, ...patch })) if (v) u.set(k, v);
@@ -100,7 +110,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
           <p className="muted" style={{ margin: 0 }}>От кандидата до клиента: кандидатов {candidates.filter((r) => r.stage !== 'declined').length}, клиентов {all.length}. Показатели территорий клиентов за {monthLabel(month)}: АКБ, покрытие, средняя продажа в точку; следующий шаг по каждому.</p>
         </div>
         <div className="row">
-          <MonthPicker month={month} keep={{ view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined }} />
+          <MonthPicker month={month} keep={{ view, sort: sortKey, stage, q: sp.q, attn: attn ? '1' : undefined, group: params.group, fold: params.fold }} />
           <Link href="/manager/sales/new" className="btn primary">Добавить кандидата</Link>
         </div>
       </div>
@@ -142,8 +152,14 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
           <Link href={href({ view: 'table' })} aria-current={view === 'table' ? 'page' : undefined}>Таблица</Link>
           <Link href={href({ view: 'board' })} aria-current={view === 'board' ? 'page' : undefined}>Доска</Link>
         </div>
+        {view === 'table' && (
+          <div className="seg" role="group" aria-label="Группировка">
+            <Link href={href({ group: undefined })} aria-current={grouped ? 'page' : undefined}>Активные / неактивные</Link>
+            <Link href={href({ group: 'off', fold: undefined })} aria-current={!grouped ? 'page' : undefined}>Без группировки</Link>
+          </div>
+        )}
         <form className="row" method="get" style={{ flex: 1 }}>
-          {Object.entries({ m: params.m, view, sort: sortKey, attn: params.attn }).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
+          {Object.entries({ m: params.m, view, sort: sortKey, attn: params.attn, group: params.group, fold: params.fold }).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
           <input name="q" defaultValue={sp.q ?? ''} placeholder="Контрагент или территория" style={{ flex: '1 1 200px', maxWidth: 320 }} />
           {view === 'table' && (
             <select name="stage" defaultValue={stage}>
@@ -179,8 +195,18 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
                 <th><Link href={href({ sort: 'next' })}>Следующий шаг</Link></th>
                 <th className="hide-sm">Сигналы</th>
               </tr></thead>
-              <tbody>
-                {rows.map((r) => (
+              {groups.map((g) => (
+              <tbody key={g.key}>
+                {g.key && (
+                  <tr className="group-row">
+                    <th colSpan={8} style={{ background: 'var(--accent-soft)', color: 'var(--ink)' }}>
+                      <Link href={href({ fold: toggleFold(g.key) })} style={{ color: 'inherit' }}>
+                        {fold.has(g.key) ? '▸' : '▾'} {g.label} <span className="muted">· {g.rows.length}</span>
+                      </Link>
+                    </th>
+                  </tr>
+                )}
+                {!fold.has(g.key) && g.rows.map((r) => (
                   <tr key={r.id}>
                     <td>
                       <Link href={`/manager/sales/client/${r.id}?m=${params.m}`}><strong>{r.name}</strong></Link>
@@ -225,6 +251,7 @@ export default async function SalesCrm({ searchParams }: { searchParams: Promise
                   </tr>
                 ))}
               </tbody>
+              ))}
             </table></div>
           )}
         </div>

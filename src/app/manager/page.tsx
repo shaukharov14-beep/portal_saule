@@ -74,7 +74,7 @@ export default async function ManagerHome({ searchParams }: { searchParams: Prom
         group by cp.id, cp.name, b.currency order by cp.name`,
     sql`select a.counterparty_id as cp_id, cp.name as counterparty, a.next_action, a.next_action_date
         from crm_accounts a join counterparties cp on cp.id = a.counterparty_id
-        where a.tenant_id = ${user.tenant_id} and a.next_action_date <= ${today}::date and a.stage not in ('pause', 'declined') and not cp.deleted
+        where a.tenant_id = ${user.tenant_id} and a.next_action_date <= ${today}::date and a.stage not in ('pause', 'inactive', 'declined') and not cp.deleted
         order by a.next_action_date, cp.name limit 20`,
     sql`select max(created_at) as at from exchange_log where tenant_id = ${user.tenant_id}`,
   ]);

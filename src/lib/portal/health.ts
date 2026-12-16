@@ -5,6 +5,7 @@
 import type { Sql } from '../db';
 import { plusDays, todayKz, toCents } from '../money';
 import { mslLists, mslStatus, missingMigration, type MslStatus } from './msl';
+import { isIdleStage } from './crm';
 
 export type HealthPart = { key: string; label: string; weight: number; score: number | null; text: string };
 export type HealthSignal = { code: string; tone: 'bad' | 'warn' | 'info'; text: string; action: string };
@@ -188,7 +189,7 @@ export async function healthRows(sql: Sql, tenantId: string, counterpartyId?: st
     const grade: HealthRow['grade'] = score === null ? 'none' : score >= 70 ? 'good' : score >= 45 ? 'watch' : 'risk';
 
     const signals: HealthSignal[] = [];
-    const paused = c.stage === 'pause';
+    const paused = isIdleStage(c.stage);
     if (!paused && kg90 === 0 && (kgPrev > 0 || kgLy > 0)) {
       signals.push({ code: 'stopped', tone: 'bad', text: 'Нет закупок 90 дней', action: 'Созвониться с владельцем: что случилось, есть ли остатки, вернуть в график поставок' });
     } else if (!paused && medianGap && daysSince !== null && daysSince > 1.5 * medianGap && daysSince > 14) {

@@ -4,7 +4,7 @@ import { Empty } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { fmtInt, fmtMoneyRound } from '@/lib/money';
-import { addMonths, defaultMonth, deltaPct, monthLabel, parseMonth, salesRows, type SalesRow } from '@/lib/portal/crm';
+import { addMonths, defaultMonth, deltaPct, isIdleStage, monthLabel, parseMonth, salesRows, type SalesRow } from '@/lib/portal/crm';
 
 type Entry = { row: SalesRow; value: number; label: string; sub?: string; prevRank?: number | null };
 
@@ -67,7 +67,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
 
   const currencies = [...new Set(now.filter((r) => r.akb !== null).map((r) => r.currency))].sort((a, b) => (a === 'KZT' ? -1 : b === 'KZT' ? 1 : a.localeCompare(b)));
   const cur = sp.cur && currencies.includes(sp.cur) ? sp.cur : (currencies[0] ?? 'KZT');
-  const inCur = (rows: SalesRow[]) => rows.filter((r) => r.currency === cur && r.akb !== null && r.stage !== 'pause');
+  const inCur = (rows: SalesRow[]) => rows.filter((r) => r.currency === cur && r.akb !== null && !isIdleStage(r.stage));
   const rows = inCur(now);
   const prevRows = inCur(prev);
 
@@ -95,7 +95,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Prom
     };
   });
 
-  const missing = now.filter((r) => r.currency === cur && r.akb === null && r.stage !== 'pause');
+  const missing = now.filter((r) => r.currency === cur && r.akb === null && !isIdleStage(r.stage));
 
   return (
     <div className="stack">

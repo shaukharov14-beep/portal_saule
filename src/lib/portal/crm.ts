@@ -5,10 +5,14 @@ import { PortalError } from './orders';
 
 // Воронка: кандидат (до подписания договора на портале) → клиент. «Отказ» — архив кандидатов, на доске не показывается.
 export const CANDIDATE_STAGES = ['lead', 'talks', 'monitoring'] as const;
-export const CLIENT_STAGES = ['onboarding', 'active', 'growth', 'risk', 'pause'] as const;
+export const CLIENT_STAGES = ['onboarding', 'active', 'growth', 'risk', 'pause', 'inactive'] as const;
 export const STAGES = [...CANDIDATE_STAGES, ...CLIENT_STAGES] as const;
 export const ALL_STAGES = [...STAGES, 'declined'] as const;
 export type Stage = (typeof ALL_STAGES)[number];
+/** Не ждём закупок: «Пауза» и «Не работаем» — сигналы про заказы и АКБ не нужны. */
+export const isIdleStage = (s: string) => s === 'pause' || s === 'inactive';
+/** «Не работаем» — группа «Неактивные» в списке воронки. */
+export const isInactiveStage = (s: string) => s === 'inactive';
 export const isCandidateStage = (s: string) => (CANDIDATE_STAGES as readonly string[]).includes(s) || s === 'declined';
 
 export const STAGE_LABEL: Record<string, string> = {
@@ -21,6 +25,7 @@ export const STAGE_LABEL: Record<string, string> = {
   growth: 'Развитие',
   risk: 'Риск',
   pause: 'Пауза',
+  inactive: 'Не работаем',
 };
 export const STAGE_HINT: Record<string, string> = {
   lead: 'анкета и оценка',
@@ -32,10 +37,11 @@ export const STAGE_HINT: Record<string, string> = {
   growth: 'расширяем АКБ и ассортимент',
   risk: 'падение, долг, нет заказов',
   pause: 'временно не работаем',
+  inactive: 'клиент не работает с фабрикой',
 };
 export const STAGE_TONE: Record<string, string> = {
   lead: '', talks: 'info', monitoring: 'warn', declined: 'bad',
-  onboarding: 'info', active: 'ok', growth: 'accent', risk: 'bad', pause: '',
+  onboarding: 'info', active: 'ok', growth: 'accent', risk: 'bad', pause: '', inactive: 'bad',
 };
 
 export const ACTIVITY_LABEL: Record<string, string> = {
@@ -246,14 +252,14 @@ function signalsFor(r: SalesRow, today: string): Signal[] {
   if (r.next_action_date && r.next_action_date < today) s.push({ tone: 'bad', text: 'Действие просрочено' });
   if (r.waiting) s.push({ tone: 'warn', text: r.waiting === 1 ? 'Заказ ждёт подтверждения' : `Заказов ждут: ${r.waiting}` });
   if (r.next_action_date === today) s.push({ tone: 'warn', text: 'Действие на сегодня' });
-  if (r.stage !== 'pause') {
+  if (!isIdleStage(r.stage)) {
     if (r.days_since_order === null) s.push({ tone: 'warn', text: 'Заказов ещё не было' });
     else if (r.days_since_order > 30) s.push({ tone: 'warn', text: `Нет заказов ${r.days_since_order} дн.` });
   }
   const d = deltaPct(r.akb, r.akb_prev);
   if (d !== null && d <= -10) s.push({ tone: 'warn', text: `АКБ ${d.toLocaleString('ru-RU')}%` });
-  if (r.akb === null && r.stage !== 'pause') s.push({ tone: 'info', text: 'Нет данных АКБ' });
-  if (!r.next_action && r.stage !== 'pause') s.push({ tone: 'info', text: 'Нет следующего шага' });
+  if (r.akb === null && !isIdleStage(r.stage)) s.push({ tone: 'info', text: 'Нет данных АКБ' });
+  if (!r.next_action && !isIdleStage(r.stage)) s.push({ tone: 'info', text: 'Нет следующего шага' });
   return s;
 }
 

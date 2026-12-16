@@ -29,3 +29,21 @@ export async function sendLoginCode(email: string, code: string): Promise<Delive
 export function showCodeOnScreen(): boolean {
   return process.env.AUTH_SHOW_CODE === '1';
 }
+
+/** Письмо через Resend (если задан RESEND_API_KEY и MAIL_FROM): уведомления портала. */
+export async function sendMail(to: string[], subject: string, text: string): Promise<Delivery> {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.MAIL_FROM;
+  if (!key || !from) return { sent: false, reason: 'not_configured' };
+  if (!to.length) return { sent: false, reason: 'no_recipients' };
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to, subject, text }),
+  });
+  if (!res.ok) {
+    console.error('mail failed', res.status, await res.text().catch(() => ''));
+    return { sent: false, reason: 'send_failed' };
+  }
+  return { sent: true };
+}

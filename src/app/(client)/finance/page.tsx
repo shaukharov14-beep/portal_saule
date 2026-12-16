@@ -1,6 +1,7 @@
 import { Empty } from '@/components/ui';
 import { fmtDate, fmtDateTime, fmtMoney, toCents } from '@/lib/money';
 import { clientContext } from '@/lib/portal/context';
+import { DUE_LABEL, DUE_TONE, paymentSchedule } from '@/lib/portal/reminders';
 
 export default async function FinancePage() {
   const { user, sql, contracts } = await clientContext();
@@ -15,9 +16,33 @@ export default async function FinancePage() {
     left join orders o on o.tenant_id = p.tenant_id and o.invoice_guid_1c = p.invoice_guid_1c
     where p.tenant_id = ${user.tenant_id} and p.counterparty_id = ${user.counterparty_id} and p.deleted = false
     order by p.pay_date desc limit 100`;
+  const { items: dues } = await paymentSchedule(sql, user.tenant_id, user.counterparty_id);
+  const soon = dues.filter((d) => d.days <= 14);
 
   return (
     <div className="stack">
+      {soon.length > 0 && (
+        <div className="card flush">
+          <h2>Ближайшие оплаты</h2>
+          <p className="small muted" style={{ padding: '0 20px', margin: '-6px 0 8px' }}>
+            Срок — дата отгрузки плюс отсрочка по договору. Расчёт по сальдо 1С: оплаты гасят самые старые отгрузки. Точная сверка — в акте сверки.
+          </p>
+          <div className="table-wrap"><table className="data">
+            <thead><tr><th>Отгрузка</th><th>Договор</th><th>Оплатить до</th><th className="num">Сумма</th><th></th></tr></thead>
+            <tbody>
+              {soon.map((d) => (
+                <tr key={d.document_id}>
+                  <td>{d.number ?? ''} от {fmtDate(d.doc_date)}</td>
+                  <td className="small">{d.contract}</td>
+                  <td>{fmtDate(d.due_date)}</td>
+                  <td className="num">{fmtMoney(d.open, d.currency)}</td>
+                  <td><span className={`badge ${DUE_TONE[d.status]}`}>{DUE_LABEL[d.status]}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table></div>
+        </div>
+      )}
       <div className="card flush">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
           <h2>Сальдо по договорам <span className="small muted" style={{ fontWeight: 400 }}>· каждый договор в своей валюте</span></h2>

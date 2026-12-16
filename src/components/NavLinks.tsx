@@ -24,15 +24,15 @@ export function NavLinks({ items }: { items: { href: string; label: string; coun
 }
 
 /**
- * Вкладки внутри раздела: активна точно совпадающая, а с nested — и вложенные страницы.
+ * Вкладки внутри раздела: активна точно совпадающая, а с nested — и вложенные страницы (кроме вкладок с exact).
  * match у вкладки — дополнительные разделы (с вложенными), при которых она подсвечена.
  */
-export function NavTabs({ items, nested = false }: { items: { href: string; label: string; match?: string[] }[]; nested?: boolean }) {
+export function NavTabs({ items, nested = false }: { items: { href: string; label: string; match?: string[]; exact?: boolean }[]; nested?: boolean }) {
   const path = usePathname();
   return (
     <nav className="tabs" style={{ marginBottom: 0 }}>
       {items.map((i) => (
-        <Link key={i.href} href={i.href} aria-current={((nested ? under(path, i.href) : path === i.href) || (i.match ?? []).some((m) => under(path, m))) ? 'page' : undefined}>{i.label}</Link>
+        <Link key={i.href} href={i.href} aria-current={((nested && !i.exact ? under(path, i.href) : path === i.href) || (i.match ?? []).some((m) => under(path, m))) ? 'page' : undefined}>{i.label}</Link>
       ))}
     </nav>
   );

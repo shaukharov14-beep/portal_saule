@@ -40,6 +40,7 @@ export default async function ManagerFinancePage({ searchParams }: { searchParam
       <div className="page-head">
         <div><h1>Финансы</h1><p className="muted" style={{ margin: 0 }}>Сальдо и оплаты приходят из 1С при обмене.</p></div>
         <div className="row">
+          <Link className="btn small" href="/manager/finance/calendar">Платёжный календарь</Link>
           <Link className={`btn small ${onlyOverdue ? '' : 'primary'}`} href="/manager/finance">Все</Link>
           <Link className={`btn small ${onlyOverdue ? 'primary' : ''}`} href="/manager/finance?overdue=1">С просрочкой</Link>
         </div>

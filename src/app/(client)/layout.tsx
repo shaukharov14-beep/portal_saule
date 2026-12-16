@@ -21,6 +21,7 @@ export default async function ClientLayout({ children }: { children: React.React
             { href: '/catalog', label: 'Каталог' },
             { href: '/cart', label: 'Корзина', count: cart.n },
             { href: '/orders', label: 'Заказы' },
+            { href: '/plan', label: 'Наш план' },
             { href: '/agreements', label: 'Соглашения' },
             { href: '/finance', label: 'Финансы' },
           ]} />

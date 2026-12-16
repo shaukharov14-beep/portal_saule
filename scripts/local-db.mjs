@@ -22,6 +22,7 @@ await db.exec(readFileSync(new URL('../db/migrations/0014_change_log.sql', impor
 await db.exec(readFileSync(new URL('../db/migrations/0015_contract_terms.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../db/migrations/0016_crm_plans.sql', import.meta.url), 'utf8'));
 await db.exec(readFileSync(new URL('../db/migrations/0017_daily_sales.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../db/migrations/0018_prototype_modules.sql', import.meta.url), 'utf8'));
 await db.query(`insert into integration_tokens (tenant_id, name, token_hash) values ($1, 'local', $2)`, [
   rows[0].id,
   createHash('sha256').update(TOKEN).digest('hex'),

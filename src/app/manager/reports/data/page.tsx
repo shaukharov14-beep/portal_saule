@@ -1,12 +1,13 @@
 import { clearHistory, mergeCounterparties, rebuildDailySales, toggleSalesExcluded, updateAnalyticsSettings, uploadHistory, uploadSalesReport } from '@/app/actions/analytics';
 import { ConfirmButton } from '@/components/ConfirmButton';
+import { GzipUploadForm, SubmitButton } from '@/components/GzipUploadForm';
 import { Empty, Flash } from '@/components/ui';
 import { requireManager } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { kzt, MONTHS_SHORT, num } from '@/lib/fmt';
 import { todayKz } from '@/lib/money';
 import { getSettings } from '@/lib/portal/analytics';
-import { dailySellIn, productsWithoutWeight } from '@/lib/portal/dailysales';
+import { dailySellIn } from '@/lib/portal/dailysales';
 import { exchangeConnected } from '@/lib/portal/manual';
 import { REPORT_GUID_PREFIX } from '@/lib/portal/salesreport';
 import { REPORT_ACCEPT, TABLE_ACCEPT } from '@/lib/tabular';
@@ -18,9 +19,8 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const today = todayKz();
   const year = Number(today.slice(0, 4));
   const shift = (d: string, n: number) => { const x = new Date(`${d}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  const [days, connected, noWeight] = await Promise.all([
+  const [days, connected] = await Promise.all([
     dailySellIn(sql, user.tenant_id, shift(today, -13), today), exchangeConnected(sql, user.tenant_id),
-    productsWithoutWeight(sql, user.tenant_id, shift(today, -90)),
   ]);
   const dmy = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
   const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
@@ -98,25 +98,18 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
             })}
           </tbody>
         </table></div>
-        {noWeight.length > 0 && (
-          <p className="small" style={{ padding: '8px 20px 0', color: 'var(--warn)' }}>
-            У товаров нет веса — за 90 дней их сумма учтена, а тонны нет: {noWeight.map((p) => `${p.name} (${kzt(Number(p.amount))})`).join('; ')}.
-            Вес нетто передаёт 1С с номенклатурой; можно заполнить в <a href="/manager/products/packaging">Товары → Упаковка</a>,
-            затем пересобрать дни ниже.
-          </p>
-        )}
       </section>
 
       <section className="card">
         <h2>Ручной импорт: отчёт 1С о реализации</h2>
         <p className="muted" style={{ marginTop: 0 }}>
           Шлюз на случай сбоя обмена и для истории: «Отчёт о реализации товаров (услуг)» из 1С с группировками
-          «Период <strong>день</strong> → Контрагент → Номенклатура» (для истории можно «Период месяц») и колонкой
+          «Период <strong>день</strong> → Контрагент → Номенклатура» (можно «Период месяц → Период день → …»; для истории — просто «Период месяц») и колонкой
           «Коэффициент пересчёта в кг», сохранённый как .xls или .xlsx. Портал разносит продажи по контрагентам и товарам,
           а недостающих контрагентов и товары добавляет в справочники.
         </p>
-        <form action={uploadSalesReport} className="form-grid">
-          <label className="field">Файл отчёта (.xls или .xlsx, до 4,4 МБ)
+        <GzipUploadForm action={uploadSalesReport} className="form-grid">
+          <label className="field">Файл отчёта (.xls или .xlsx; большой файл сжимается при отправке)
             <input type="file" name="file" accept={REPORT_ACCEPT} required />
           </label>
           <label className="field">Период в отчёте
@@ -126,14 +119,14 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
               <option value="month">по месяцам</option>
             </select>
           </label>
-          <label className="field">Отчёт за период с <span className="small muted">(по дням, необязательно)</span>
+          <label className="field">Отчёт за период с <span className="small muted">(необязательно: иначе из шапки отчёта)</span>
             <input type="date" name="from" max={today} />
           </label>
           <label className="field">по
             <input type="date" name="to" max={today} />
           </label>
-          <div><button className="btn primary">Загрузить отчёт</button></div>
-        </form>
+          <div><SubmitButton pending="Загружаем…">Загрузить отчёт</SubmitButton></div>
+        </GzipUploadForm>
         <ul className="small muted" style={{ margin: '12px 0 0', paddingLeft: 18 }}>
           <li>Берутся только позиции с коэффициентом пересчёта в кг; остальные (сырьё, аренда, выпечка без коэффициента) пропускаются.</li>
           <li>Вес единицы — из наименования («405 гр» → 0,405 кг), если его там нет — коэффициент 1С.</li>

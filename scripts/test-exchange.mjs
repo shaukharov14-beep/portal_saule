@@ -252,9 +252,9 @@ await step('реализация по обмену → продажи дня в 
   const rows = await sql`
     select sum(weight_kg)::float kg, sum(amount)::float amount, sum(amount_net)::float net, count(*)::int n, bool_and(by_day) d
     from sales_lines where source = 'exchange' and day = '2026-11-02'`;
-  // Вес вафель при повторной выгрузке номенклатуры не пришёл: сумма учтена, тонны — только по печенью.
-  assert.deepEqual([rows[0].n, rows[0].kg, rows[0].d], [2, 288, true]);
-  assert.ok(Math.abs(rows[0].amount - 2970 * 495.3) < 0.01, `сумма ${rows[0].amount}`);
+  // Вес вафель при повторной выгрузке номенклатуры не пришёл: товар без веса в продажи не записывается.
+  assert.deepEqual([rows[0].n, rows[0].kg, rows[0].d], [1, 288, true]);
+  assert.ok(Math.abs(rows[0].amount - 972 * 495.3) < 0.01, `сумма ${rows[0].amount}`);
   assert.ok(Math.abs(rows[0].net - rows[0].amount) < 0.01);
 });
 

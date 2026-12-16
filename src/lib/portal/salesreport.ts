@@ -14,6 +14,7 @@
 // • Отчёт по месяцам заменяет всё за свои месяцы. Отчёт по дням заменяет всё за свои дни: с первого по последний
 //   день в отчёте или за период, указанный при загрузке (дни без продаж внутри периода тоже закрываются).
 //   Дни отчёта обмен больше не перезаписывает (см. dailysales.ts).
+import { gunzipSync } from 'node:zlib';
 import type { Sql } from '../db';
 import { normName, readGroupedTable, REPORT_GUID_PREFIX, reportGuid, TableError, toMonth, type Cell } from '../tabular';
 import { rebuildExchangeSales, rebuildHistory } from './dailysales';
@@ -137,15 +138,29 @@ export function parseSalesReport(grid: Cell[][], levels: number[], grain: Grain 
     if (!name || /^итог/i.test(name)) continue;
     periods.push({ row: r, day: toDay(cell), month: toMonth(cell) });
   }
+  // Отчёт с двумя периодами: «Период месяц → Период день → …» — день на втором уровне.
+  const l1: { row: number; day: string | null }[] = [];
+  if (grain !== 'month') {
+    for (let r = headEnd + 1; r < grid.length; r++) {
+      if ((levels[r] ?? 0) !== 1) continue;
+      const cell = grid[r]?.[0];
+      if (!text(cell) || /^итог/i.test(text(cell))) continue;
+      l1.push({ row: r, day: toDay(cell) });
+    }
+  }
+  const dayAtL1 = l1.length > 0 && l1.every((x) => x.day) && periods.every((p) => p.month || p.day);
   let byDay: boolean;
-  if (grain === 'day') byDay = true;
+  if (dayAtL1 || grain === 'day') byDay = true;
   else if (grain === 'month') byDay = false;
   else {
     const days = periods.filter((p) => p.day).map((p) => p.day!);
     byDay = days.length > 0 && !(days.length > 1 && days.every((d) => d.endsWith('-01')) && new Set(days.map((d) => d.slice(0, 7))).size === days.length);
   }
   const periodOf = new Map<number, string>();
-  for (const p of periods) {
+  for (const x of l1) if (dayAtL1) periodOf.set(x.row, x.day!);
+  // Первый уровень после периодов: группа покупателей или контрагент.
+  const minL = dayAtL1 ? 2 : 1;
+  if (!dayAtL1) for (const p of periods) {
     const v = byDay ? p.day : p.month;
     if (!v) {
       throw new PortalError(`Строка ${p.row + 1}: «${text(grid[p.row]?.[0])}» — не ${byDay ? 'дата' : 'месяц'}. Первая группировка отчёта должна быть «Период ${byDay ? 'день' : 'месяц'}».`);
@@ -163,9 +178,15 @@ export function parseSalesReport(grid: Cell[][], levels: number[], grain: Grain 
     if (!name) continue;
     const L = levels[r] ?? 0;
     if (L === 0) {
-      month = periodOf.get(r) ?? null;
+      month = dayAtL1 ? null : periodOf.get(r) ?? null;
       stack.length = 0;
       stack[0] = name;
+      continue;
+    }
+    if (dayAtL1 && L === 1) {
+      month = periodOf.get(r) ?? null;
+      stack.length = 1;
+      stack[1] = name;
       continue;
     }
     stack[L] = name;
@@ -173,33 +194,55 @@ export function parseSalesReport(grid: Cell[][], levels: number[], grain: Grain 
     let next = r + 1;
     while (next < grid.length && !text(grid[next]?.[0])) next++;
     const leaf = next >= grid.length || (levels[next] ?? 0) <= L;
-    if (!leaf || L < 2 || !month) continue;
+    if (!leaf || L < minL + 1 || !month) continue;
     const coefCell = row[coefCol];
     const coef = coefCell === null || coefCell === undefined || text(coefCell) === '' ? null : numOr0(coefCell);
     const amount = numOr0(row[sc]);
     if (coef === null) { noCoef.set(name, (noCoef.get(name) ?? 0) + amount); continue; }
     out.push({
-      day: month, channel: L >= 3 ? stack[L - 2] ?? null : null, cp: stack[L - 1], product: name, coef,
+      day: month, channel: L - 2 >= minL ? stack[L - 2] ?? null : null, cp: stack[L - 1], product: name, coef,
       qty: numOr0(row[qc]), amount,
     });
   }
-  return { lines: out, noCoef, byDay };
+  // Период отчёта из шапки 1С: «Отчет о реализации товаров (услуг) за 01.01.2025 - 16.12.2026».
+  let period: { from: string; to: string } | null = null;
+  for (let r = 0; r < Math.min(grid.length, 8) && !period; r++) {
+    for (const c of grid[r] ?? []) {
+      const m = text(c).match(/(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{2}\.\d{2}\.\d{4})/);
+      const f = m && toDay(m[1]), t = m && toDay(m[2]);
+      if (f && t && f <= t) { period = { from: f, to: t }; break; }
+    }
+  }
+  return { lines: out, noCoef, byDay, period };
 }
 
 export async function importSalesReport(sql: Sql, user: Actor, form: FormData): Promise<ReportResult> {
-  const file = form.get('file');
+  let file = form.get('file');
   if (!(file instanceof File) || file.size === 0) throw new PortalError('Выберите файл отчёта');
+  // Браузер сжимает отчёт перед отправкой (лимит запроса 4,5 МБ): распаковываем.
+  let maxBytes: number | undefined;
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] === 0x1f && head[1] === 0x8b) {
+    let raw: Buffer;
+    try {
+      raw = gunzipSync(Buffer.from(await file.arrayBuffer()), { maxOutputLength: 60 * 1024 * 1024 });
+    } catch {
+      throw new PortalError('Файл слишком большой (больше 60 МБ) или повреждён: выгрузите период частями');
+    }
+    file = new File([new Uint8Array(raw)], file.name.replace(/\.gz$/i, ''));
+    maxBytes = 60 * 1024 * 1024;
+  }
   const g = String(form.get('grain') ?? 'auto');
   const grain: Grain = g === 'day' || g === 'month' ? g : 'auto';
   let parsed;
   try {
-    const t = await readGroupedTable(file);
+    const t = await readGroupedTable(file, maxBytes);
     parsed = parseSalesReport(t.grid, t.levels, grain);
   } catch (e) {
     if (e instanceof TableError) throw new PortalError(e.message);
     throw e;
   }
-  const { lines, noCoef, byDay } = parsed;
+  const { lines, noCoef, byDay, period } = parsed;
   if (!lines.length) throw new PortalError('В отчёте нет строк с товарами, у которых есть коэффициент пересчёта в кг');
   const tenant = user.tenant_id;
 
@@ -209,8 +252,9 @@ export async function importSalesReport(sql: Sql, user: Actor, form: FormData): 
   if (byDay) {
     const isDate = (v: FormDataEntryValue | null) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
     const f = form.get('from'), t = form.get('to');
-    from = isDate(f) ? String(f) : fileDays[0];
-    to = isDate(t) ? String(t) : fileDays[fileDays.length - 1];
+    // Период: из формы, иначе из шапки отчёта 1С, иначе с первого по последний день с продажами.
+    from = isDate(f) ? String(f) : period && period.from <= fileDays[0] ? period.from : fileDays[0];
+    to = isDate(t) ? String(t) : period && period.to >= fileDays[fileDays.length - 1] ? period.to : fileDays[fileDays.length - 1];
     if (from > fileDays[0] || to < fileDays[fileDays.length - 1]) {
       throw new PortalError(`В отчёте есть продажи с ${fmtDay(fileDays[0])} по ${fmtDay(fileDays[fileDays.length - 1])} — период загрузки должен их включать`);
     }

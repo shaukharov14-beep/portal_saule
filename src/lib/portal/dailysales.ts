@@ -7,8 +7,8 @@
 //   загружен отчёт, записываются в sales_report_days, и обмен их больше не трогает: отчёт точнее (в нём возвраты).
 //   Вернуть такие дни обмену — rebuildFromExchange(..., { dropReports: true }).
 //
-// Вес — вес нетто из 1С (товар на кг — 1). У товара без веса тонны не считаются (0), а сумма учитывается:
-// такие товары показаны на странице «Данные и план», вес заполняется в «Товары → Упаковка». Сумма — с НДС,
+// Учитываются только товары с весом (вес нетто из 1С, товар на кг — 1): товар без веса в продажи не записывается
+// (как позиция без коэффициента в отчёте — не готовая продукция). Сумма — с НДС,
 // в тенге (валюта — по курсу 1С на дату реализации); без НДС: валюта — 0%, тенге — ставка товара,
 // иначе 12% до 2026 года и 16% с 2026-го. Возвраты обмен не передаёт — их видно только в отчёте.
 import type { Sql, Tx } from '../db';
@@ -30,7 +30,7 @@ export async function rebuildExchangeSales(sql: Q, tenantId: string, keys: CpDay
   await sql`
     insert into sales_lines (tenant_id, counterparty_id, product_id, month, day, by_day, source, qty, weight_kg, amount, amount_net)
     select d.tenant_id, d.counterparty_id, sl.product_id, date_trunc('month', d.doc_date)::date, d.doc_date, true, 'exchange',
-           sum(sl.qty), round(sum(sl.qty * coalesce(w.kg, 0)), 3),
+           sum(sl.qty), round(sum(sl.qty * w.kg), 3),
            round(sum(sl.amount * coalesce(fx.k, 0) * case when not st.inc and d.currency = 'KZT' then 1 + v.rate / 100 else 1 end), 2),
            round(sum(sl.amount * coalesce(fx.k, 0) / case when st.inc and d.currency = 'KZT' then 1 + v.rate / 100 else 1 end), 2)
     from unnest(${cps}::uuid[], ${days}::date[]) as k(cp, day)
@@ -48,7 +48,8 @@ export async function rebuildExchangeSales(sql: Q, tenantId: string, keys: CpDay
         select r.rate / r.multiplier from currency_rates r
         where r.tenant_id = d.tenant_id and r.currency = d.currency
         order by (r.rate_date <= d.doc_date) desc, abs(r.rate_date - d.doc_date) limit 1) end as k) fx on true
-    where not exists (select 1 from sales_report_days r where r.tenant_id = d.tenant_id and r.day = d.doc_date)
+    where w.kg is not null
+      and not exists (select 1 from sales_report_days r where r.tenant_id = d.tenant_id and r.day = d.doc_date)
     group by d.tenant_id, d.counterparty_id, sl.product_id, d.doc_date`;
   await rebuildHistory(sql, tenantId, null, [...new Set(days.map(monthOf))], 'mixed');
 }
@@ -146,12 +147,3 @@ export async function dailySellIn(sql: Sql, tenantId: string, from: string, to: 
   }));
 }
 
-/** Товары без веса в продажах по обмену за период: тонны по ним не считаются. */
-export async function productsWithoutWeight(sql: Sql, tenantId: string, from: string) {
-  return sql`
-    select p.id, p.name, sum(l.amount) as amount, max(l.day)::text as last
-    from sales_lines l join products p on p.id = l.product_id
-    where l.tenant_id = ${tenantId} and l.source = 'exchange' and l.day >= ${from}
-      and p.weight_net is null and lower(p.unit) not in ('кг', 'kg')
-    group by p.id, p.name order by amount desc limit 20`;
-}

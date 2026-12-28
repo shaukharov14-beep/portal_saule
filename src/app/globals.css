@@ -256,7 +256,15 @@ a.tile-link:hover { text-decoration: none; border-color: var(--accent); }
 table.data.crm th a { color: inherit; }
 table.data tr.current td { background: var(--accent-soft); }
 
-.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(210px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(210px, 1fr); gap: 12px; overflow-x: auto; scrollbar-width: none; }
+.board::-webkit-scrollbar { display: none; }
+/* Полоса прокрутки доски: прилипает к низу экрана, видна всегда (в том числе на macOS). */
+.board-scroll { position: sticky; bottom: 0; z-index: 5; overflow-x: auto; overflow-y: hidden; padding: 4px 0; background: var(--bg); }
+.board-scroll[hidden] { display: none; }
+.board-scroll::-webkit-scrollbar { height: 12px; }
+.board-scroll::-webkit-scrollbar-track { background: var(--line); border-radius: 6px; }
+.board-scroll::-webkit-scrollbar-thumb { background: var(--ink-3); border-radius: 6px; border: 2px solid var(--line); }
+.board-scroll::-webkit-scrollbar-thumb:hover { background: var(--accent); }
 .board[aria-busy="true"] { cursor: progress; }
 .board-col { min-width: 0; background: #efece5; border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 160px; border: 2px dashed transparent; }
 .board-col.over { border-color: var(--accent); background: var(--accent-soft); }
@@ -281,7 +289,7 @@ table.data tr.current td { background: var(--accent-soft); }
   .board-move { display: flex; }
 }
 @media (max-width: 720px) {
-  .board { grid-template-columns: 1fr; overflow-x: visible; }
+  .board { grid-auto-flow: row; grid-template-columns: 1fr; overflow-x: visible; }
   .board-col { min-height: 0; }
   .board-empty { display: none; }
 }

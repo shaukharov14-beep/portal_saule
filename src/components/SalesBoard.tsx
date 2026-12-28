@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { crmMoveStage } from '@/app/actions/crm';
 
 export type BoardCard = {
@@ -20,6 +20,25 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
   const [over, setOver] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
+  const board = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [scrollWidth, setScrollWidth] = useState(0);
+
+  // Ширина полосы прокрутки повторяет ширину доски; если все столбцы помещаются — полосы нет.
+  useEffect(() => {
+    const el = board.current;
+    if (!el) return;
+    const measure = () => setScrollWidth(el.scrollWidth > el.clientWidth + 1 ? el.scrollWidth : 0);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [columns.length]);
+
+  function sync(from: HTMLDivElement | null, to: HTMLDivElement | null) {
+    if (from && to && Math.abs(from.scrollLeft - to.scrollLeft) > 1) to.scrollLeft = from.scrollLeft;
+  }
+
   const stageOf = (c: BoardCard) => local[c.id] ?? c.stage;
 
   function move(id: string, stage: string) {
@@ -40,7 +59,7 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
   return (
     <div className="stack" style={{ gap: 8 }}>
       {error && <div className="alert bad">{error}</div>}
-      <div className="board" aria-busy={pending}>
+      <div className="board" aria-busy={pending} ref={board} onScroll={() => sync(board.current, bar.current)}>
         {columns.map((col) => {
           const list = cards.filter((c) => stageOf(c) === col.key);
           return (
@@ -100,6 +119,10 @@ export function SalesBoard({ cards, columns }: { cards: BoardCard[]; columns: { 
             </section>
           );
         })}
+      </div>
+      {/* Доска выше экрана, и её собственная полоса была бы в самом низу страницы — эта всегда на виду. */}
+      <div className="board-scroll" ref={bar} hidden={!scrollWidth} aria-hidden tabIndex={-1} onScroll={() => sync(bar.current, board.current)}>
+        <div style={{ width: scrollWidth, height: 1 }} />
       </div>
     </div>
   );
